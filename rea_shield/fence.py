@@ -118,7 +118,7 @@ def find_injection(text):
     return found
 
 
-def fence(text, source="target", max_chars=200_000):
+def fence(text, source="target", max_bytes=200_000):
     """Clean and wrap text from a target. `source` is a short label such as "strings" or "page".
 
     Bytes are decoded as UTF-8 with invalid sequences replaced (U+FFFD)."""
@@ -126,14 +126,17 @@ def fence(text, source="target", max_chars=200_000):
         text = bytes(text).decode("utf-8", "replace")
     elif not isinstance(text, str):
         text = str(text)
-    truncated = len(text) > max_chars
-    cleaned, counts = strip_hidden(text[:max_chars])
+    raw = text.encode("utf-8", "replace")
+    truncated = len(raw) > max_bytes
+    if truncated:  # cut on a byte budget, dropping any character split by the cut
+        text = raw[:max_bytes].decode("utf-8", "ignore")
+    cleaned, counts = strip_hidden(text)
     flags = [f"hidden:{k}:{n}" for k, n in sorted(counts.items())]
     # Hidden characters can split a phrase, so match on the cleaned text; NFKC folds
     # fullwidth and other compatibility forms ("\uff49gnore") back to plain letters.
     flags += [f"injection:{name} {ex!r}" for name, ex in find_injection(unicodedata.normalize("NFKC", cleaned))]
     if truncated:
-        flags.append(f"truncated:{max_chars}")
+        flags.append(f"truncated:showing first {max_bytes} of {len(raw)} bytes")
     # Random fence id: the target cannot pre-write a closing marker.
     tag = f"untrusted-{secrets.token_hex(4)}"
     label = re.sub(r'[<>"\x00-\x1f\x7f]', "", strip_hidden(str(source))[0])[:60]

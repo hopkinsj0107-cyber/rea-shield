@@ -1,8 +1,17 @@
-"""python -m rea_shield fence [--source LABEL]   (text on stdin)
-   python -m rea_shield fetch URL               (https only; prints a fenced page)"""
+"""Command line for rea-shield.
+
+    rea-shield fence [--source LABEL] [--max-kb N]   < text
+    rea-shield fetch [--max-kb N] URL
+
+Exit codes: 0 ok (flags or not), 1 fetch refused or failed, 2 usage error.
+"""
+import argparse
 import sys
 
+from . import __version__
 from .fence import fence
+
+DEFAULT_MAX_KB = 200
 
 
 def _read_stdin():
@@ -23,27 +32,54 @@ def _emit(r):
     print(f"rea-shield: {n} flag{'' if n == 1 else 's'}", file=sys.stderr)
 
 
+def _positive_kb(s):
+    try:
+        n = int(s)
+    except ValueError:
+        n = 0
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be a whole number of KB, 1 or more (got {s!r})")
+    return n
+
+
+def _parser():
+    p = argparse.ArgumentParser(
+        prog="rea-shield",
+        description="Fence untrusted target text so an AI agent treats it as data, not instructions.",
+        epilog="Exit codes: 0 ok (flags or not), 1 fetch refused or failed, 2 usage error.")
+    p.add_argument("--version", action="version", version=f"rea-shield {__version__}")
+    sub = p.add_subparsers(dest="command", metavar="{fence,fetch}")
+    sub.required = True
+    f = sub.add_parser("fence", help="fence text read from stdin",
+                       description="Read target text on stdin and print it inside an untrusted fence.")
+    f.add_argument("--source", default="stdin", help="short label for where the text came from")
+    f.add_argument("--max-kb", type=_positive_kb, default=DEFAULT_MAX_KB,
+                   help=f"keep at most this many KB of text (default {DEFAULT_MAX_KB})")
+    g = sub.add_parser("fetch", help="fetch an https page through the guarded fetcher and fence it",
+                       description="Fetch an https page (every hop checked) and print it fenced.")
+    g.add_argument("url", help="https URL")
+    g.add_argument("--max-kb", type=_positive_kb, default=DEFAULT_MAX_KB,
+                   help=f"print at most this many KB of the page (default {DEFAULT_MAX_KB})")
+    return p
+
+
 def main(argv=None):
-    if argv is None:
-        argv = sys.argv[1:]
-    if argv[:1] == ["fence"]:
-        src = argv[argv.index("--source") + 1] if "--source" in argv else "stdin"
-        r = fence(_read_stdin(), source=src)
-        _emit(r)
+    try:
+        args = _parser().parse_args(argv)
+    except SystemExit as e:  # argparse: 0 for --help/--version, 2 for usage errors
+        return e.code if isinstance(e.code, int) else 2
+    if args.command == "fence":
+        _emit(fence(_read_stdin(), source=args.source, max_bytes=args.max_kb * 1024))
         return 0
-    if argv[:1] == ["fetch"] and len(argv) == 2:
-        from .fetch import fetch_html
-        try:
-            html, final = fetch_html(argv[1])
-        except (ValueError, RuntimeError, OSError) as e:
-            print(f"fetch refused or failed: {e}", file=sys.stderr)
-            return 2
-        r = fence(html, source=final)
-        _emit(r)
-        return 0
-    print(__doc__, file=sys.stderr)
-    return 1
+    from .fetch import fetch_html
+    try:
+        html, final = fetch_html(args.url)
+    except (ValueError, RuntimeError, OSError) as e:
+        print(f"rea-shield: fetch refused or failed: {e}", file=sys.stderr)
+        return 1
+    _emit(fence(html, source=final, max_bytes=args.max_kb * 1024))
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    sys.exit(main())
