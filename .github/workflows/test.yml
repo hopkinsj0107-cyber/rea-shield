@@ -4,8 +4,8 @@ on:
   push:
   pull_request:
 
-# No token powers at all: the repo is public, so checkout needs none, and PR code gets nothing to misuse.
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   test:
