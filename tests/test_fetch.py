@@ -27,6 +27,20 @@ RAW = {
     "listed-type": b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8, application/pdf\r\n"
                    b"Content-Length: 4\r\n\r\n<p>x",
     "bare-param": b"HTTP/1.1 200 OK\r\nContent-Type: text/html; x\r\nContent-Length: 4\r\n\r\n<p>x",
+    "huge-length": _HEAD + b"Content-Length: 0000000000000000004\r\n\r\n<p>x",
+    "te-and-cl": _HEAD + b"Transfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n4\r\n<p>x\r\n0\r\n\r\n",
+    "te-gzip": _HEAD + b"Transfer-Encoding: gzip, chunked\r\n\r\n4\r\n<p>x\r\n0\r\n\r\n",
+    "te-twice": _HEAD + b"Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n"
+                b"4\r\n<p>x\r\n0\r\n\r\n",
+    "te-identity": _HEAD + b"Transfer-Encoding: identity\r\n\r\n<p>x",
+    "te-padded": _HEAD + b"Transfer-Encoding: chunked \r\n\r\n4\r\n<p>x\r\n0\r\n\r\n",
+    "chunked-ok": _HEAD + b"Transfer-Encoding: Chunked\r\n\r\n4\r\n<p>x\r\n0\r\n\r\n",
+    "chunked-cut": _HEAD + b"Transfer-Encoding: chunked\r\n\r\n4\r\n<p>x\r\n",
+    "bad-chunk-size": _HEAD + b"Transfer-Encoding: chunked\r\n\r\nzz\r\n<p>x\r\n0\r\n\r\n",
+    "redos-type": b"HTTP/1.1 200 OK\r\nContent-Type: text/html" + b"; " * 4000 + b"\x01\r\n"
+                  b"Content-Length: 4\r\n\r\n<p>x",
+    "ctl-in-type": b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=\"utf\x7f-8\"\r\n"
+                   b"Content-Length: 4\r\n\r\n<p>x",
 }
 
 
@@ -294,10 +308,6 @@ def test_connect_and_handshake_get_only_the_time_left(net, monkeypatch):
     assert time.monotonic() - t0 < 1.8
 
 
-def test_dead_helper_removed():
-    assert not hasattr(prepass, "_check_public_https")
-
-
 @pytest.mark.parametrize("ip", ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.0.1", "100.64.0.1",
                                 "100.127.255.254", "169.254.169.254", "0.0.0.0", "224.0.0.1",
                                 "233.252.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "fec0::1", "feff::1",
@@ -379,7 +389,9 @@ def test_source_label_is_the_origin_only(url, label):
 @pytest.mark.parametrize("path,msg", [
     ("/short", "incomplete response"),
     ("/short-chunked", "incomplete response"),  # hang-up mid-chunk, no TLS close
-    ("/bad-status", "HTTP protocol error"),
+    ("/bad-status", "bad response"),
+    ("/raw/chunked-cut", "incomplete response"),  # chunks end with no last chunk, no TLS close
+    ("/raw/bad-chunk-size", "incomplete response"),  # http.client reports this as IncompleteRead
 ])
 def test_broken_or_short_responses_are_controlled_failures(net, path, msg):
     with pytest.raises(prepass.FetchError) as e:
@@ -388,7 +400,7 @@ def test_broken_or_short_responses_are_controlled_failures(net, path, msg):
 
 
 @pytest.mark.parametrize("path", ["/bad-length", "/raw/dup-length", "/raw/two-lengths",
-                                  "/raw/list-length", "/raw/signed-length"])
+                                  "/raw/list-length", "/raw/signed-length", "/raw/huge-length"])
 def test_unparseable_or_repeated_content_length_is_refused(net, path):
     with pytest.raises(prepass.FetchError) as e:
         prepass.fetch_html("https://public.test" + path)
@@ -412,7 +424,8 @@ def test_several_content_type_fields_are_refused(net):
     assert str(e.value) == "bad response"
 
 
-@pytest.mark.parametrize("path", ["/raw/listed-type", "/raw/bare-param"])
+@pytest.mark.parametrize("path", ["/raw/listed-type", "/raw/bare-param", "/raw/redos-type",
+                                  "/raw/ctl-in-type"])
 def test_malformed_content_type_value_is_refused(net, path):
     with pytest.raises(prepass.FetchError, match="not an HTML page"):
         prepass.fetch_html("https://public.test" + path)
@@ -438,3 +451,49 @@ def test_media_type_must_match_exactly_not_as_a_substring(net, kind):
 @pytest.mark.parametrize("charset", ["utf-8\x00", "no-such-codec", "rot13", ""])
 def test_bad_charset_falls_back_to_utf8(charset):
     assert prepass._decode(b"caf\xc3\xa9", charset) == "caf\u00e9"
+
+
+@pytest.mark.parametrize("path", ["/raw/te-and-cl", "/raw/te-gzip", "/raw/te-twice",
+                                  "/raw/te-identity", "/raw/te-padded"])
+def test_ambiguous_or_unsupported_transfer_encoding_is_refused(net, path):
+    with pytest.raises(prepass.FetchError) as e:
+        prepass.fetch_html("https://public.test" + path)
+    assert str(e.value) == "bad response"
+
+
+def test_complete_chunked_body_is_accepted(net):
+    assert prepass.fetch_html("https://public.test/raw/chunked-ok")[0] == "<p>x"
+
+
+@pytest.mark.parametrize("value,want", [
+    ("text/html", ("text/html", None)),
+    ("text/html;", ("text/html", None)),
+    (' Text/HTML ;\tcharset="ISO-8859-1" ; q=1', ("text/html", "ISO-8859-1")),
+    ("text/html; charset=utf-8, application/pdf", ("", None)),
+    ("text/html; x", ("", None)),
+    ("text/html; =x", ("", None)),
+    ("text/html; charset =utf-8", ("", None)),
+    ('text/html; charset="a"b"', ("", None)),
+    ('text/html; charset="a\\"', ("", None)),
+    ('text/html; charset="utf-8\r\nX: y"', ("", None)),
+    ("text/html; charset=utf-8\x00", ("", None)),
+])
+def test_media_type_parser(value, want):
+    assert prepass._media_type(value) == want
+
+
+# Every regex or parser that sees remote input must stay linear. Round 3's regex took
+# 0.36 s on the first input here and 16x longer for every 4 more "; ".
+@pytest.mark.parametrize("value", ["text/html" + "; " * 22 + "\x01", "text/html" + "; " * 30000 + "x",
+                                   "text/html; " + "a=b; " * 10000 + '"', "text/html" + " " * 60000 + ";"])
+def test_media_type_parse_is_fast_on_hostile_input(value):
+    t0 = time.perf_counter()
+    assert prepass._media_type(value) == ("", None) or prepass._media_type(value)[0] == "text/html"
+    assert time.perf_counter() - t0 < 0.05
+
+
+@pytest.mark.parametrize("body", [b"<meta" * 820, b"<meta " + b"c" * 4090, b"<meta" + b" charset" * 511])
+def test_meta_charset_sniff_is_fast_on_hostile_input(body):
+    t0 = time.perf_counter()
+    prepass._decode(body, None)
+    assert time.perf_counter() - t0 < 0.05

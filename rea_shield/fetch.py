@@ -1,16 +1,11 @@
 """Fetch an https page without letting the target steer the request.
 
-Every redirect hop is checked and pinned: https only, the name resolved once per hop,
-any non-public answer refuses the whole fetch, and the checked IP is the one dialled.
-Non-public addresses are refused by an explicit IANA special-purpose list that
-behaves the same on every supported Python: private, loopback, link-local, CGNAT,
-documentation, benchmarking, multicast, reserved, and IPv4 hidden in IPv6 (mapped,
-NAT64 including local-use 64:ff9b:1::/48, 6to4, Teredo).
-Body, redirect and time caps apply. The 30 s time cap is one deadline for the whole
-fetch, all hops: each DNS lookup, connect, TLS handshake and socket read or write gets
-only the time left. Stdlib only. Ported from a personal tool, MIT.
+Every redirect hop is checked and pinned: https only, the name resolved once per hop, any
+non-public answer (an explicit IANA special-purpose list, below) refuses the whole fetch,
+and the checked IP is the one dialled. One 30 s deadline covers the whole fetch: each DNS
+lookup, connect, TLS handshake and socket read or write gets only the time left. Body and
+redirect caps apply. Stdlib only. Ported from a personal tool, MIT.
 """
-import email.message
 import http.client
 import ipaddress
 import re
@@ -122,9 +117,8 @@ def _resolve_public(url, deadline):
         raise FetchError("cannot resolve the host name")
     if not addrs:
         raise FetchError("cannot resolve the host name")
-    for a in addrs:
-        if not _is_public_ip(a):
-            raise FetchError("refusing a non-public address")
+    if not all(_is_public_ip(a) for a in addrs):
+        raise FetchError("refusing a non-public address")
     return u.hostname, port, addrs[0]
 
 
@@ -144,10 +138,8 @@ def _time_left(deadline):
 
 
 class _DeadlineSSLSocket(ssl.SSLSocket):
-    """Before every blocking read or write, the socket timeout is set to the time left.
-
-    A per-call timeout alone lets a server drip one byte at a time forever; this makes
-    the whole fetch share one deadline."""
+    """Sets the socket timeout to the time left before every blocking read or write, so a
+    server dripping one byte at a time cannot outlast the one fetch deadline."""
     _deadline = None
 
     def _arm(self):
@@ -192,23 +184,25 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 
 
 HTML_TYPES = {"text/html", "application/xhtml+xml"}
+_TCHAR = frozenset("!#$%&'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
-_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
-# RFC 9110 media-type: type "/" subtype *( OWS ";" OWS [ name "=" ( token / quoted-string ) ] )
-_MEDIA_TYPE = re.compile(r'%s/%s(?:[ \t]*;[ \t]*(?:%s=(?:%s|"(?:[^"\\]|\\.)*"))?)*[ \t]*'
-                         % (_TOKEN, _TOKEN, _TOKEN, _TOKEN))
-
-
-def _media_type(header):
-    """(lowercased type/subtype, charset or None) from one Content-Type header value.
-    A value that is not exactly one well-formed media type gives ("", None)."""
-    header = header.strip()
-    if not _MEDIA_TYPE.fullmatch(header):
+def _media_type(value):
+    """(lowercased type/subtype, charset or None) from one Content-Type value, or ("", None) if
+    it holds a control character or a parameter not name=token or name="text". Plain splits, no
+    regex; a quoted value may not hold ';', '"' or backslash (stricter than RFC 9110)."""
+    if any(c < " " and c != "\t" or c == "\x7f" for c in value):
         return "", None
-    m = email.message.Message()
-    m["Content-Type"] = header
-    return m.get_content_type(), m.get_content_charset()
+    mtype, *params = value.split(";")
+    charset = None
+    for p in (p.strip(" \t") for p in params):
+        name, eq, val = p.partition("=")
+        quoted = len(val) >= 2 and val[0] == val[-1] == '"' and not set(val[1:-1]) & set('"\\')
+        if p and not (eq and name and set(name) <= _TCHAR and (quoted or val and set(val) <= _TCHAR)):
+            return "", None
+        if name.lower() == "charset":
+            charset = val.strip('"')
+    return mtype.strip(" \t").lower(), charset
 
 
 def _decode(body, charset):
@@ -220,26 +214,38 @@ def _decode(body, charset):
         return body.decode("utf-8", "replace")
 
 
+def _check_framing(r):
+    """http.client frames the body and raises IncompleteRead if it comes up short. These
+    rules leave it nothing to guess (RFC 9112 6.3): no Transfer-Encoding with Content-Length,
+    no coding but exactly "chunked", one plain-digit Content-Length that http.client agrees with."""
+    te = r.msg.get_all("Transfer-Encoding") or []
+    cl = r.msg.get_all("Content-Length") or []
+    if te and (cl or len(te) > 1 or te[0].lower() != "chunked" or not r.chunked):
+        raise FetchError("bad response")
+    if cl:
+        v = cl[0].strip(" \t")
+        if len(cl) > 1 or not (v.isascii() and v.isdigit()) or len(v) > 18 or r.length != int(v):
+            raise FetchError("bad response")
+
+
 def fetch_html(url):
     """GET an https page with every hop checked and pinned. Returns (html, final_url).
-
-    A DNS lookup that runs past the deadline is abandoned, not cancelled: its daemon thread
-    may outlive this call until the system resolver gives up. The CLI exits right after, so
-    this is harmless there; a long-lived caller that fetches repeatedly during a DNS outage
-    can accumulate such threads and should bound its own fetch rate."""
+    A DNS lookup past the deadline is abandoned, not cancelled: its daemon thread can outlive
+    this call, so a long-lived caller should bound its own fetch rate during a DNS outage."""
     deadline = time.monotonic() + FETCH_SECONDS
     try:
         return _fetch(url, deadline)
-    except http.client.HTTPException:  # bad status line, truncated chunk, too many headers
-        raise FetchError("HTTP protocol error")
+    except (http.client.IncompleteRead, ssl.SSLEOFError):  # cut short, or TCP closed without TLS close_notify
+        raise FetchError("incomplete response")
+    except http.client.HTTPException:  # bad status line, bad chunk size, too many headers
+        raise FetchError("bad response")
     except socket.timeout:
         raise FetchError(f"timed out (limit {FETCH_SECONDS:g} s for the whole fetch)")
-    except ssl.SSLEOFError:  # the server hung up without closing TLS: the body may be cut short
-        raise FetchError("incomplete response")
 
 
 def _fetch(url, deadline):
-    for hop in range(MAX_REDIRECTS + 1):
+    too_large = f"page too large (over {MAX_BYTES // 2**20} MB)"
+    for _ in range(MAX_REDIRECTS + 1):
         host, port, ip = _resolve_public(url, deadline)
         u = urllib.parse.urlsplit(url)  # urlsplit keeps ";params" in the path
         conn = _PinnedHTTPS(host, port, ip, deadline)
@@ -253,32 +259,22 @@ def _fetch(url, deadline):
                 continue
             if not 200 <= r.status < 300:
                 raise FetchError(f"fetch failed: HTTP {int(r.status)}")
-            # Framing and type must be unambiguous: one Content-Length of plain digits (if
-            # any) and exactly one Content-Type field.
-            lengths = r.msg.get_all("Content-Length") or []
+            _check_framing(r)
             types = r.msg.get_all("Content-Type") or []
-            if len(lengths) > 1 or (lengths and not re.fullmatch(r"[0-9]+", lengths[0].strip())):
-                raise FetchError("bad response")
             if len(types) > 1:
                 raise FetchError("bad response")
             ctype, charset = _media_type(types[0] if types else "")
             if ctype not in HTML_TYPES:
                 raise FetchError("not an HTML page")
-            declared = r.length  # None if chunked or absent; checked above to be plain digits
-            if declared is not None and declared > MAX_BYTES:
-                raise FetchError(f"page too large (over {MAX_BYTES // 2**20} MB)")
-            chunks, size = [], 0
-            while True:
-                c = r.read1(65536)  # each underlying recv gets only the time left
-                if not c:
-                    break
-                size += len(c)
-                if size > MAX_BYTES:
-                    raise FetchError(f"page too large (over {MAX_BYTES // 2**20} MB)")
-                chunks.append(c)
-            if declared is not None and size != declared:  # server hung up early
-                raise FetchError("incomplete response")
-            return _decode(b"".join(chunks), charset), url
+            if r.length is not None:  # Content-Length: read exactly that, or IncompleteRead
+                if r.length > MAX_BYTES:
+                    raise FetchError(too_large)
+                body = r.read()
+            else:  # chunked or read to the TLS close; one byte over the cap is enough to refuse
+                body = r.read(MAX_BYTES + 1)
+                if len(body) > MAX_BYTES:
+                    raise FetchError(too_large)
+            return _decode(body, charset), url
         finally:
             conn.close()
     raise FetchError(f"too many redirects (more than {MAX_REDIRECTS})")
