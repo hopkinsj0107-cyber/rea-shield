@@ -1,10 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "rea-shield"
 version = "0.1.0"
 description = "Defensive helpers for AI agents analysing untrusted targets with REA"
-license = { text = "MIT" }
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Josh Hopkins" }]
 requires-python = ">=3.9"
 dependencies = []
+keywords = ["reverse-engineering", "prompt-injection", "ai-agents", "security", "rea"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+]
+
+[project.urls]
+Homepage = "https://github.com/hopkinsj0107-cyber/rea-shield"
+Issues = "https://github.com/hopkinsj0107-cyber/rea-shield/issues"
+Security = "https://github.com/hopkinsj0107-cyber/rea-shield/security"
+
+[project.scripts]
+rea-shield = "rea_shield.__main__:main"
+
+[tool.setuptools]
+packages = ["rea_shield"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

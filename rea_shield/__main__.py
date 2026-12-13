@@ -5,7 +5,9 @@ import sys
 from .fence import fence
 
 
-def main(argv):
+def main(argv=None):
+    if argv is None:
+        argv = sys.argv[1:]
     if argv[:1] == ["fence"]:
         src = argv[argv.index("--source") + 1] if "--source" in argv else "stdin"
         r = fence(sys.stdin.read(), source=src)
