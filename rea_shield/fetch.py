@@ -1,19 +1,21 @@
 """Fetch an https page without letting the target steer the request.
 
-Every redirect hop is checked and pinned: https only, DNS resolved once, any
-non-public answer refuses the whole fetch, and the checked IP is the one dialled.
+Every redirect hop is checked and pinned: https only, the name resolved once per hop,
+any non-public answer refuses the whole fetch, and the checked IP is the one dialled.
 Non-public addresses are refused by an explicit IANA special-purpose list that
 behaves the same on every supported Python: private, loopback, link-local, CGNAT,
 documentation, benchmarking, multicast, reserved, and IPv4 hidden in IPv6 (mapped,
 NAT64 including local-use 64:ff9b:1::/48, 6to4, Teredo).
-Body, redirect and time caps apply; the 30 s time cap is one deadline for the whole
-fetch, enforced at connect, TLS handshake and every read and write. Stdlib only. Ported from a personal tool, MIT.
+Body, redirect and time caps apply. The 30 s time cap is one deadline for the whole
+fetch, all hops: each DNS lookup, connect, TLS handshake and socket read or write gets
+only the time left. Stdlib only. Ported from a personal tool, MIT.
 """
 import http.client
 import ipaddress
 import re
 import socket
 import ssl
+import threading
 import time
 import urllib.parse
 
@@ -67,14 +69,35 @@ def _is_public_ip(a):
     return ip in _V6_GLOBAL_UNICAST and not any(ip in n for n in _V6_BLOCKED)
 
 
-def _resolve_public(url):
-    """https only; resolve ONCE; refuse if ANY answer is non-public. Returns (host, port, ip)."""
+def _getaddrinfo(host, port, deadline):
+    """socket.getaddrinfo with the fetch deadline: it has no timeout of its own, so it runs
+    in a daemon thread and is abandoned when the time is up."""
+    box = {}
+
+    def run():
+        try:
+            box["addrs"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except BaseException as e:  # handed back to the caller below
+            box["error"] = e
+    t = threading.Thread(target=run, name="rea-shield-dns", daemon=True)
+    t.start()
+    t.join(_time_left(deadline))
+    if t.is_alive():
+        raise socket.timeout("DNS lookup ran past the fetch deadline")
+    if "error" in box:
+        raise box["error"]
+    return box["addrs"]
+
+
+def _resolve_public(url, deadline):
+    """https only; resolve ONCE per hop, within the deadline; refuse if ANY answer is
+    non-public. Returns (host, port, ip)."""
     u = urllib.parse.urlparse(url)
     if u.scheme != "https" or not u.hostname:
         raise ValueError(f"refusing non-https url: {url}")
     port = u.port or 443
     try:
-        addrs = [ai[4][0] for ai in socket.getaddrinfo(u.hostname, port, type=socket.SOCK_STREAM)]
+        addrs = [ai[4][0] for ai in _getaddrinfo(u.hostname, port, deadline)]
     except socket.gaierror as e:
         raise ValueError(f"cannot resolve {u.hostname}: {e}")
     if not addrs:
@@ -167,7 +190,7 @@ def fetch_html(url):
 
 def _fetch(url, deadline):
     for hop in range(MAX_REDIRECTS + 1):
-        host, port, ip = _resolve_public(url)
+        host, port, ip = _resolve_public(url, deadline)
         u = urllib.parse.urlparse(url)
         conn = _PinnedHTTPS(host, port, ip, deadline)
         try:

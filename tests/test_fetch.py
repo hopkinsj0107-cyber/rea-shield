@@ -270,3 +270,22 @@ def test_public_addresses(ip):
     assert prepass._is_public_ip(ip)
 
 
+
+
+def test_slow_dns_cannot_outlast_the_total_deadline(net, monkeypatch):
+    monkeypatch.setattr(prepass, "FETCH_SECONDS", 1.0)
+    net["dns"]["public.test"] = lambda: (time.sleep(3), [PUBLIC_IP])[1]
+    t0 = time.monotonic()
+    with pytest.raises(ValueError, match="timed out"):
+        prepass.fetch_html("https://public.test/ok")
+    assert time.monotonic() - t0 < 2.0 and net["dialled"] == []
+
+
+def test_dns_on_a_redirect_hop_gets_only_the_time_left(net, monkeypatch):
+    monkeypatch.setattr(prepass, "FETCH_SECONDS", 1.0)
+    answers = iter([[PUBLIC_IP]])
+    net["dns"]["public.test"] = lambda: next(answers, None) or (time.sleep(3), [PUBLIC_IP])[1]
+    t0 = time.monotonic()
+    with pytest.raises(ValueError, match="timed out"):
+        prepass.fetch_html("https://public.test/hop/0")  # second lookup of public.test hangs
+    assert time.monotonic() - t0 < 2.0
