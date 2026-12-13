@@ -168,3 +168,15 @@ def test_source_label_cannot_break_the_header():
     head = r.text.split("\n", 1)[0]
     assert "<evil>" not in head and "‮" not in head and "​" not in head
     assert head.count("<") == 1 and head.count(">") == 1
+
+
+def test_cli_stdin_with_invalid_utf8_is_decoded_with_replacement(monkeypatch, capsys):
+    from rea_shield.__main__ import main
+    _stdin(monkeypatch, b"abc\xff")
+    assert main(["fence"]) == 0
+    assert "abc�" in capsys.readouterr().out
+
+
+def test_fence_decodes_bytes_instead_of_showing_their_repr():
+    r = fence(b"hello \xff world")
+    assert r.cleaned == "hello � world" and "b'" not in r.text

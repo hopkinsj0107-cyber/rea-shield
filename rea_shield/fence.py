@@ -101,8 +101,12 @@ def find_injection(text):
 
 
 def fence(text, source="target", max_chars=200_000):
-    """Clean and wrap text from a target. `source` is a short label such as "strings" or "page"."""
-    if not isinstance(text, str):
+    """Clean and wrap text from a target. `source` is a short label such as "strings" or "page".
+
+    Bytes are decoded as UTF-8 with invalid sequences replaced (U+FFFD)."""
+    if isinstance(text, (bytes, bytearray)):
+        text = bytes(text).decode("utf-8", "replace")
+    elif not isinstance(text, str):
         text = str(text)
     truncated = len(text) > max_chars
     cleaned, counts = strip_hidden(text[:max_chars])
