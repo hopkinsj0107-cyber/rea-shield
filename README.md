@@ -123,6 +123,23 @@ binaries with `find /usr/bin -type f | python tools/false_alarms.py`.
 - The lean scopes are a starting guess from the family names, not tested against real workflows.
 - Token numbers are estimates (bytes / 4), not a real tokenizer count.
 
+## How it's reviewed
+
+Checks 2 and 3 started just after v0.1.0 was published; v0.1.0 itself got them afterwards.
+
+1. **Code review, twice, on every change.** Two independent AI reviewers read the diff
+   separately; either one can block it. Findings are fixed and the change is reviewed again.
+2. **Evidence review, on every change to a claim.** Each claim in the README is checked five ways: is the sample big
+   enough, is there a control to compare against, could something else explain the result,
+   does the cause really lead to the effect, and is it measured or only asserted? A claim that
+   fails is measured or labelled untested.
+3. **An OODA pass.** Before a release: observe what users and reports say, orient against what
+   the project is for, decide what to fix or drop, act, then look again. It also sets a stop
+   rule: what result would mean the work isn't worth continuing.
+4. **Tests, on every change.** The suite runs on Python 3.9 and 3.13 in CI.
+
+AI helps build and review this project; a person decides what ships.
+
 ## Exit codes
 
 | code | meaning |
