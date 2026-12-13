@@ -19,7 +19,7 @@ the analysis of itself.
 ## What rea-shield does
 
 - **Fences target text.** `rea-shield fence` strips hidden Unicode and terminal escapes, wraps the
-  text in a randomly named `<untrusted-…>` block the target cannot close early, and puts its
+  text in a randomly named `<untrusted-...>` block the target cannot close early, and puts its
   findings (`flag:` lines) inside that block, ended by an `end-of-flags:` line that carries the
   block's random id, so target text cannot pass itself off as a finding.
 - **Gives the agent rules, and a smaller tool list.** A skill (`SKILL.md`) tells the agent that
