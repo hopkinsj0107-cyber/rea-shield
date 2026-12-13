@@ -30,9 +30,15 @@ FAKE = textwrap.dedent('''
         if mode == "close-stdout":  # closes its output but keeps running
             os.close(1)
             time.sleep(30)
-        if m["method"] == "tools/list" and mode in ("no-result", "no-tools", "bad-tools"):
+        if mode == "non-object-lines":  # valid JSON that is not a JSON-RPC object
+            print("[1, 2]", flush=True)
+            print("null", flush=True)
+        if m["method"] == "tools/list" and mode in ("no-result", "no-tools", "bad-tools",
+                                                    "string-error", "number-name"):
             reply = {"no-result": {}, "no-tools": {"result": {}},
-                     "bad-tools": {"result": {"tools": "alpha"}}}[mode]
+                     "bad-tools": {"result": {"tools": "alpha"}},
+                     "string-error": {"error": "plain string error"},
+                     "number-name": {"result": {"tools": [{"name": 5}]}}}[mode]
             print(json.dumps({"jsonrpc": "2.0", "id": m["id"], **reply}), flush=True)
             continue
         if m["method"] == "initialize":
@@ -113,9 +119,22 @@ def test_closed_stdout_with_a_live_process_still_times_out(rea, monkeypatch, cap
     assert "rea mcp" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("mode", ["no-result", "no-tools", "bad-tools"])
+@pytest.mark.parametrize("mode", ["no-result", "no-tools", "bad-tools", "number-name"])
 def test_malformed_tools_reply_is_an_error_not_zero_tools(rea, monkeypatch, capsys, mode):
     monkeypatch.setenv("FAKE_MODE", mode)
     assert mt.main(["--rea", rea, "--families", "direct"]) == 1
     cap = capsys.readouterr()
     assert "malformed" in cap.err and "\t0\t" not in cap.out
+
+
+def test_error_member_that_is_not_an_object_is_reported_cleanly(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "string-error")
+    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    err = capsys.readouterr().err
+    assert "returned an error: plain string error" in err and "Traceback" not in err
+
+
+def test_json_lines_that_are_not_objects_are_skipped_like_log_lines(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "non-object-lines")
+    assert mt.main(["--rea", rea, "--names", "lean"]) == 0
+    assert capsys.readouterr().out == "alpha\nbeta\ngamma\n"

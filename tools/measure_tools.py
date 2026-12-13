@@ -91,10 +91,12 @@ def tools_list(rea, families, timeout=60.0):
                 r = json.loads(line)
             except ValueError:
                 continue  # not JSON-RPC (a log line on stdout); skip it
-            if r.get("id") != want_id:
-                continue
+            if not isinstance(r, dict) or r.get("id") != want_id:
+                continue  # valid JSON but not a JSON-RPC object, or another request's reply
             if "error" in r:
-                raise fail(f"returned an error: {r['error'].get('message', r['error'])}")
+                e = r["error"]
+                why = e.get("message", e) if isinstance(e, dict) else e
+                raise fail(f"returned an error: {why}")
             if not isinstance(r.get("result"), dict):
                 raise fail("sent a malformed reply (no result object)")
             return r["result"]
@@ -113,7 +115,9 @@ def tools_list(rea, families, timeout=60.0):
             send(msg)
             result = reply(req)
             page = result.get("tools")
-            if not isinstance(page, list) or not all(isinstance(t, dict) and "name" in t for t in page):
+            named = isinstance(page, list) and all(
+                isinstance(t, dict) and isinstance(t.get("name"), str) for t in page)
+            if not named:
                 raise fail("sent a malformed tools/list reply (no list of named tools)")
             tools.extend(page)
             cursor = result.get("nextCursor")
