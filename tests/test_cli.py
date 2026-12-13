@@ -150,3 +150,29 @@ def test_cli_fence_truncation_notice_counts_raw_input_bytes(monkeypatch, capsys)
     out = capsys.readouterr().out
     assert "flag: truncated:showing first 1024 of 1500 bytes" in out
     assert out.count("\ufffd") == 1024
+
+
+class _FullStdout:
+    """stdout whose writes fail, like a closed pipe or a full disk. No fileno, so the
+    handler's redirect to /dev/null cannot touch the test runner's real stdout."""
+    def __init__(self, exc):
+        self.exc = exc
+        self.buffer = self
+
+    def write(self, data):
+        raise self.exc
+
+    def flush(self):
+        pass
+
+
+@pytest.mark.parametrize("exc", [BrokenPipeError(32, "Broken pipe"), OSError(28, "No space left on device")])
+@pytest.mark.parametrize("command", ["fetch", "fence"])
+def test_output_write_errors_exit_one_with_a_fixed_message(monkeypatch, capsys, exc, command):
+    import io
+    _fake_fetch(monkeypatch, "<p>hi</p>")
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"hi")))
+    monkeypatch.setattr("sys.stdout", _FullStdout(exc))
+    argv = ["fetch", "https://a.example/"] if command == "fetch" else ["fence"]
+    assert main(argv) == 1
+    assert capsys.readouterr().err == f"rea-shield: could not write the output: {type(exc).__name__}\n"

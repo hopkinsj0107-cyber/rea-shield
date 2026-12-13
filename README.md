@@ -113,7 +113,7 @@ the `set_*` and annotation writes. See [profiles/lean.md](profiles/lean.md).
 | code | meaning |
 |---|---|
 | 0 | ok (with or without flags) |
-| 1 | fetch refused or failed |
+| 1 | fetch refused or failed, or the output could not be written |
 | 2 | usage error (unknown or missing argument) |
 
 ## Security reporting

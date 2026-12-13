@@ -3,9 +3,10 @@
     rea-shield fence [--source LABEL] [--max-kb N]   < text
     rea-shield fetch [--max-kb N] URL
 
-Exit codes: 0 ok (flags or not), 1 fetch refused or failed, 2 usage error.
+Exit codes: 0 ok (flags or not), 1 fetch refused or failed or output not written, 2 usage error.
 """
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -54,6 +55,20 @@ def _emit(r):
     print(f"rea-shield: {n} flag{'' if n == 1 else 's'}", file=sys.stderr)
 
 
+def _emit_or_fail(r):
+    """_emit, with a closed pipe or full disk as exit 1 and a fixed message, never a traceback."""
+    try:
+        _emit(r)
+        return 0
+    except OSError as e:
+        try:  # point stdout at /dev/null so the interpreter's exit flush cannot fail again
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        except (AttributeError, OSError, ValueError):
+            pass
+        print(f"rea-shield: could not write the output: {type(e).__name__}", file=sys.stderr)
+        return 1
+
+
 def _positive_kb(s):
     try:
         n = int(s)
@@ -68,7 +83,7 @@ def _parser():
     p = argparse.ArgumentParser(
         prog="rea-shield",
         description="Fence untrusted target text so an AI agent treats it as data, not instructions.",
-        epilog="Exit codes: 0 ok (flags or not), 1 fetch refused or failed, 2 usage error.")
+        epilog="Exit codes: 0 ok (flags or not), 1 fetch refused or failed or output not written, 2 usage error.")
     p.add_argument("--version", action="version", version=f"rea-shield {__version__}")
     sub = p.add_subparsers(dest="command", metavar="{fence,fetch}")
     sub.required = True
@@ -92,8 +107,8 @@ def main(argv=None):
         return e.code if isinstance(e.code, int) else 2
     if args.command == "fence":
         head, total = _read_stdin(args.max_kb * 1024)
-        _emit(fence(head, source=args.source, max_bytes=args.max_kb * 1024, total_bytes=total))
-        return 0
+        return _emit_or_fail(fence(head, source=args.source, max_bytes=args.max_kb * 1024,
+                                   total_bytes=total))
     from .fetch import FetchError, fetch_html, source_label
     try:
         html, final = fetch_html(args.url)
@@ -103,8 +118,7 @@ def main(argv=None):
         why = str(e) if isinstance(e, FetchError) else type(e).__name__
         print(f"rea-shield: fetch refused or failed: {why}", file=sys.stderr)
         return 1
-    _emit(fence(html, source=source_label(final), max_bytes=args.max_kb * 1024))
-    return 0
+    return _emit_or_fail(fence(html, source=source_label(final), max_bytes=args.max_kb * 1024))
 
 
 if __name__ == "__main__":

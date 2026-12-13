@@ -28,7 +28,8 @@ First public release.
   must be one well-formed field, parsed, not prefix-matched. Error messages are fixed text,
   and the source label is the origin only (scheme://host[:port]), so no path or query token
   can leak. Output is fenced.
-- Exit codes: 0 ok, 1 fetch refused or failed (any failure), 2 usage error.
+- Exit codes: 0 ok, 1 fetch refused or failed (any failure) or the output could not be
+  written (closed pipe, full disk), 2 usage error.
 - CI installs pytest and setuptools from a hash-locked `requirements-ci.txt`.
 - `SKILL.md` rules for agents analysing untrusted targets.
 - `profiles/lean.md` and `tools/measure_tools.py`: REA's tool list cut from 285 tools to 67
