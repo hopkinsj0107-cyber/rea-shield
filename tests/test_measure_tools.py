@@ -332,7 +332,7 @@ def test_line_cap_counts_raw_bytes_including_crlf():
     assert got[0] is mt._TOO_LONG
     got = []
     mt._pump(io.BytesIO(b"x" * 99 + b"\r\n"), got.append, 101)   # 101 raw bytes
-    assert got[0] == (101, "x" * 99 + "\n")
+    assert got[0] == (101, "x" * 99 + "\r\n")
 
 
 def test_huge_finite_timeout_is_capped_not_overflowing(rea, monkeypatch):
@@ -343,11 +343,12 @@ def test_huge_finite_timeout_is_capped_not_overflowing(rea, monkeypatch):
     assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "86400"]) == 1
 
 
-def test_bare_cr_progress_does_not_hide_the_next_reply():
+def test_a_record_is_one_lf_line_counted_at_full_raw_size():
+    # MCP stdio is LF-delimited: a bare CR does not split a record or reset its byte count
     import io
     got = []
-    mt._pump(io.BytesIO(b'loading\r{"a":1}\n'), got.append, 1000)
-    assert [t for t in got if t is not None] == [(16, "loading"), (0, '{"a":1}\n')]
+    mt._pump(io.BytesIO(b'\rloading\r{"a":1}\n'), got.append, 1000)
+    assert [t for t in got if t is not None] == [(17, '\rloading\r{"a":1}\n')]
 
 
 def test_stderr_chunks_keep_utf8_split_across_a_boundary():
@@ -355,3 +356,10 @@ def test_stderr_chunks_keep_utf8_split_across_a_boundary():
     got = []
     mt._pump(io.BytesIO(b"ab" + "\u00e9".encode() + b"\n"), got.append, 3, False)  # splits the e-acute
     assert "".join(t for t in got if t) == "ab\u00e9\n"
+
+
+def test_stderr_partial_character_at_eof_is_not_dropped():
+    import io
+    got = []
+    mt._pump(io.BytesIO(b"ab\xc3"), got.append, 4096, False)
+    assert "".join(t for t in got if t) == "ab\ufffd"

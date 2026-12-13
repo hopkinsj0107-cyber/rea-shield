@@ -64,15 +64,16 @@ def _pump(stream, sink, limit, strict=True):
             if not strict:
                 sink(dec.decode(raw))
                 continue
-            # MCP stdio is UTF-8; bad bytes become U+FFFD. A bare CR ends a record too, as it did in
-            # text mode, so "loading\r" progress output never hides the reply that follows it.
-            parts = raw.decode("utf-8", "replace").replace("\r\n", "\n").split("\r")
-            for i, text in enumerate(parts):
-                if text:
-                    sink((len(raw) if i == 0 else 0, text))
+            # MCP stdio messages are UTF-8 and end with LF only (the spec forbids other output on
+            # stdout), so a record is one LF-terminated line, counted at its full raw size.
+            sink((len(raw), raw.decode("utf-8", "replace")))
     except Exception:  # a pipe closed by kill(); the caller reports the exit, not this
         pass
     finally:
+        if not strict:
+            tail = dec.decode(b"", final=True)  # a partial character at EOF shows as U+FFFD
+            if tail:
+                sink(tail)
         sink(None)
 
 
