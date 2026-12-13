@@ -100,6 +100,16 @@ class _H(BaseHTTPRequestHandler):
         elif p == "/bad-length":
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ignore\r\n\r\n<p>x")
             self.close_connection = True
+        elif p.startswith("/typed/"):
+            ctype = {"mixed": 'Text/HTML; Charset="ISO-8859-1"', "xhtml": "application/XHTML+xml",
+                     "fake1": "application/not-text/html", "fake2": "text/html-ish",
+                     "fake3": "text/plain; note=text/html"}[p.split("/")[2]]
+            body = b"<p>caf\xe9</p>"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif p == "/pdf":
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
@@ -359,3 +369,20 @@ def test_unparseable_content_length_does_not_crash(net):
 def test_path_parameters_are_sent_unchanged(net):
     html, final = prepass.fetch_html("https://public.test/semi;v=1?q=2")
     assert "Hello" in html and final == "https://public.test/semi;v=1?q=2"
+
+
+def test_media_type_is_parsed_case_insensitively_with_a_quoted_charset(net):
+    html, _ = prepass.fetch_html("https://public.test/typed/mixed")
+    assert html == "<p>caf\u00e9</p>"
+    assert prepass.fetch_html("https://public.test/typed/xhtml")[0].startswith("<p>caf")
+
+
+@pytest.mark.parametrize("kind", ["fake1", "fake2", "fake3"])
+def test_media_type_must_match_exactly_not_as_a_substring(net, kind):
+    with pytest.raises(prepass.FetchError, match="not an HTML page"):
+        prepass.fetch_html("https://public.test/typed/" + kind)
+
+
+@pytest.mark.parametrize("charset", ["utf-8\x00", "no-such-codec", "rot13", ""])
+def test_bad_charset_falls_back_to_utf8(charset):
+    assert prepass._decode(b"caf\xc3\xa9", charset) == "caf\u00e9"

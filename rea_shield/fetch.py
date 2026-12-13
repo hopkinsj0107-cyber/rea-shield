@@ -10,6 +10,7 @@ Body, redirect and time caps apply. The 30 s time cap is one deadline for the wh
 fetch, all hops: each DNS lookup, connect, TLS handshake and socket read or write gets
 only the time left. Stdlib only. Ported from a personal tool, MIT.
 """
+import email.message
 import http.client
 import ipaddress
 import re
@@ -186,14 +187,22 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         self.sock = sock
 
 
-def _decode(body, ctype):
-    m = re.search(r"charset=([\w.:-]+)", ctype, re.I) or \
-        re.search(rb"<meta[^>]+charset=[\"']?([\w.:-]+)", body[:4096], re.I)
-    enc = m.group(1) if m else "utf-8"
-    enc = enc.decode("ascii", "replace") if isinstance(enc, bytes) else enc
+HTML_TYPES = {"text/html", "application/xhtml+xml"}
+
+
+def _media_type(header):
+    """(lowercased type/subtype, charset or None) from a Content-Type header value."""
+    m = email.message.Message()
+    m["Content-Type"] = header
+    return m.get_content_type() if header else "", m.get_content_charset()
+
+
+def _decode(body, charset):
+    m = None if charset else re.search(rb"<meta[^>]+charset=[\"']?([\w.:-]+)", body[:4096], re.I)
+    enc = charset or (m.group(1).decode("ascii", "replace") if m else "utf-8")
     try:
         return body.decode(enc, "replace")
-    except LookupError:
+    except (LookupError, ValueError):  # unknown codec, or a name with a NUL in it
         return body.decode("utf-8", "replace")
 
 
@@ -223,8 +232,8 @@ def _fetch(url, deadline):
                 continue
             if not 200 <= r.status < 300:
                 raise FetchError(f"fetch failed: HTTP {int(r.status)}")
-            ctype = r.getheader("Content-Type") or ""
-            if "text/html" not in ctype and "application/xhtml+xml" not in ctype:
+            ctype, charset = _media_type(r.getheader("Content-Type") or "")
+            if ctype not in HTML_TYPES:
                 raise FetchError("not an HTML page")
             declared = r.length  # http.client's parse: None if chunked, absent or unparseable
             if declared is not None and declared > MAX_BYTES:
@@ -240,7 +249,7 @@ def _fetch(url, deadline):
                 chunks.append(c)
             if declared is not None and size != declared:  # server hung up early
                 raise FetchError("incomplete response")
-            return _decode(b"".join(chunks), ctype), url
+            return _decode(b"".join(chunks), charset), url
         finally:
             conn.close()
     raise FetchError(f"too many redirects (more than {MAX_REDIRECTS})")
