@@ -125,18 +125,18 @@ binaries with `find /usr/bin -type f | python tools/false_alarms.py`.
 
 ## How it's reviewed
 
-Checks 2 and 3 started just after v0.1.0 was published; v0.1.0 itself got them afterwards.
-
-1. **Code review, twice, on every change.** Two independent AI reviewers read the diff
-   separately; either one can block it. Findings are fixed and the change is reviewed again.
-2. **Evidence review, on every change to a claim.** Each claim in the README is checked five ways: is the sample big
-   enough, is there a control to compare against, could something else explain the result,
-   does the cause really lead to the effect, and is it measured or only asserted? A claim that
-   fails is measured or labelled untested.
-3. **An OODA pass.** Before a release: observe what users and reports say, orient against what
-   the project is for, decide what to fix or drop, act, then look again. It also sets a stop
-   rule: what result would mean the work isn't worth continuing.
-4. **Tests, on every change.** The suite runs on Python 3.9 and 3.13 in CI.
+1. **Two AI code reviews.** Two AI reviewers check each change separately, and a push is
+   blocked unless both pass on the newest commit. A fix is a new commit, so it needs both
+   passes again.
+2. **An evidence review of the README's claims**, first run on 2026-12-13, just after v0.1.0
+   was published. It asked of each claim: is the sample big enough, is there a control, could
+   something else explain it, does the cause lead to the effect, and is it measured or only
+   asserted? It found two problems, fixed the same day: the claim that the fence and skill
+   rules matter more than the patterns is now marked untested, and the opt-in limit is now
+   first under Limits. We plan to run it again before each release.
+3. **An OODA pass** (observe, orient, decide, act) against what the project is for, also first
+   run on 2026-12-13. It set what to watch in the first week and what would justify a 0.1.1.
+4. **Tests.** CI runs the suite on Python 3.9 and 3.13 on every push and pull request.
 
 AI helps build and review this project; a person decides what ships.
 
