@@ -32,13 +32,13 @@ the analysis of itself.
 
 ## Quick start
 
-Python 3.9 or newer, standard library only. From a checkout of this repository, install the
-package with pipx or pip:
+Python 3.9 or newer, standard library only.
 
-    pipx install ./rea-shield
-    pip install ./rea-shield
+    git clone https://github.com/hopkinsj0107-cyber/rea-shield
+    cd rea-shield
+    pipx install .        # or: pip install .
 
-Or straight from GitHub: `pipx install git+https://github.com/hopkinsj0107-cyber/rea-shield`.
+Or without cloning: `pipx install git+https://github.com/hopkinsj0107-cyber/rea-shield`.
 
 Install the skill by copying the `rea-shield` skill folder into a skills directory your agent
 reads: REA's `~/.agents/skills/`, or a client's own, such as `~/.claude/skills/` for Claude Code.
