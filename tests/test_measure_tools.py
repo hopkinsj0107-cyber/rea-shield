@@ -332,9 +332,26 @@ def test_line_cap_counts_raw_bytes_including_crlf():
     assert got[0] is mt._TOO_LONG
     got = []
     mt._pump(io.BytesIO(b"x" * 99 + b"\r\n"), got.append, 101)   # 101 raw bytes
-    assert got[0] == (101, "x" * 99 + "\r\n")
+    assert got[0] == (101, "x" * 99 + "\n")
 
 
 def test_huge_finite_timeout_is_capped_not_overflowing(rea, monkeypatch):
     monkeypatch.setenv("FAKE_MODE", "error")
-    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "1e100"]) == 1
+    with pytest.raises(SystemExit) as e:
+        mt.main(["--rea", rea, "--families", "direct", "--timeout", "1e100"])
+    assert e.value.code == 2  # usage error, above MAX_TIMEOUT
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "86400"]) == 1
+
+
+def test_bare_cr_progress_does_not_hide_the_next_reply():
+    import io
+    got = []
+    mt._pump(io.BytesIO(b'loading\r{"a":1}\n'), got.append, 1000)
+    assert [t for t in got if t is not None] == [(16, "loading"), (0, '{"a":1}\n')]
+
+
+def test_stderr_chunks_keep_utf8_split_across_a_boundary():
+    import io
+    got = []
+    mt._pump(io.BytesIO(b"ab" + "\u00e9".encode() + b"\n"), got.append, 3, False)  # splits the e-acute
+    assert "".join(t for t in got if t) == "ab\u00e9\n"

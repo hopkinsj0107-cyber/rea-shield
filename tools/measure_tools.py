@@ -12,6 +12,7 @@ ratio, not the absolute number, as the result. Nothing here touches the network.
 Exit codes: 0 ok, 1 rea missing, failed, timed out or returned an error, 2 usage.
 """
 import argparse
+import codecs
 import collections
 import json
 import os
@@ -34,6 +35,7 @@ MAX_TOTAL = 32 * 2**20   # all stdout lines together, log lines included
 MAX_PAGES = 1000         # tools/list pages
 MAX_CURSOR = 4096        # characters in one nextCursor
 STDERR_TAIL = 20         # stderr lines kept for --stderr; older ones are dropped
+MAX_TIMEOUT = 86_400     # one day: far below every platform's wait limit (Windows: ~49 days in ms)
 _TOO_LONG = object()     # stdout pump: a line went over MAX_LINE
 
 
@@ -50,6 +52,7 @@ def _pump(stream, sink, limit, strict=True):
     """Lines from `stream` to `sink`, each at most `limit` characters (strict: UTF-8 bytes), then None for the end.
     strict: a longer line sends _TOO_LONG and stops; otherwise it arrives in pieces.
     The end is always sent, even if the read fails, so the reader never waits for nothing."""
+    dec = codecs.getincrementaldecoder("utf-8")("replace")  # a chunk may end mid-character
     try:
         while True:
             raw = stream.readline(limit + 1 if strict else limit)
@@ -58,8 +61,15 @@ def _pump(stream, sink, limit, strict=True):
             if strict and len(raw) > limit:  # raw bytes as rea sent them, CRLF and bad bytes included
                 sink(_TOO_LONG)
                 break
-            text = raw.decode("utf-8", "replace")  # MCP stdio is UTF-8; bad bytes become U+FFFD
-            sink((len(raw), text) if strict else text)
+            if not strict:
+                sink(dec.decode(raw))
+                continue
+            # MCP stdio is UTF-8; bad bytes become U+FFFD. A bare CR ends a record too, as it did in
+            # text mode, so "loading\r" progress output never hides the reply that follows it.
+            parts = raw.decode("utf-8", "replace").replace("\r\n", "\n").split("\r")
+            for i, text in enumerate(parts):
+                if text:
+                    sink((len(raw) if i == 0 else 0, text))
     except Exception:  # a pipe closed by kill(); the caller reports the exit, not this
         pass
     finally:
@@ -215,8 +225,8 @@ def _timeout(s):
         n = float(s)
     except ValueError:
         n = float("nan")
-    if not 0 < n < float("inf"):
-        raise argparse.ArgumentTypeError(f"must be a finite number of seconds above 0 (got {s!r})")
+    if not 0 < n <= MAX_TIMEOUT:
+        raise argparse.ArgumentTypeError(f"must be seconds above 0, at most {MAX_TIMEOUT} (got {s!r})")
     return n
 
 
@@ -227,7 +237,7 @@ def main(argv=None):
     ap.add_argument("--families", help="measure only this comma-separated family list")
     ap.add_argument("--names", metavar="SCOPE", choices=sorted(SCOPES),
                     help="print the tool names in a named scope, one per line")
-    ap.add_argument("--timeout", type=_timeout, default=60.0, help="seconds per scope (default 60)")
+    ap.add_argument("--timeout", type=_timeout, default=60.0, help="seconds per scope, at most 86400 (default 60)")
     ap.add_argument("--stderr", action="store_true",
                     help="on failure, show rea's own messages (its error text and the last lines of its "
                          "stderr, escaped); may include anything rea prints, a secret too")
