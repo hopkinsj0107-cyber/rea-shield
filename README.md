@@ -24,8 +24,8 @@ phrasings, not all. Flags are hints; no flag does not mean safe.
 
 ## Use
 
-    python -m rea_shield fence --source strings < extracted.txt
-    python -m rea_shield fetch https://example.com/page
+    python -I -m rea_shield fence --source strings < extracted.txt
+    python -I -m rea_shield fetch https://example.com/page
 
 To install the skill, copy `.agents/skills/rea-shield` into the skills directory your agent reads.
 
