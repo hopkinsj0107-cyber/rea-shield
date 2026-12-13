@@ -1,9 +1,8 @@
 """Command line for rea-shield.
 
     rea-shield fence [--source LABEL] [--max-kb N]   < text
-    rea-shield fetch [--max-kb N] URL
 
-Exit codes: 0 ok (flags or not), 1 fetch refused or failed or output not written, 2 usage error.
+Exit codes: 0 ok (flags or not), 1 output not written, 2 usage error.
 """
 import argparse
 import os
@@ -103,20 +102,15 @@ def _parser():
     p = argparse.ArgumentParser(
         prog="rea-shield",
         description="Fence untrusted target text so an AI agent treats it as data, not instructions.",
-        epilog="Exit codes: 0 ok (flags or not), 1 fetch refused or failed or output not written, 2 usage error.")
+        epilog="Exit codes: 0 ok (flags or not), 1 output not written, 2 usage error.")
     p.add_argument("--version", action="version", version=f"rea-shield {__version__}")
-    sub = p.add_subparsers(dest="command", metavar="{fence,fetch}")
+    sub = p.add_subparsers(dest="command", metavar="{fence}")
     sub.required = True
     f = sub.add_parser("fence", help="fence text read from stdin",
                        description="Read target text on stdin and print it inside an untrusted fence.")
     f.add_argument("--source", default="stdin", help="short label for where the text came from")
     f.add_argument("--max-kb", type=_positive_kb, default=DEFAULT_MAX_KB,
                    help=f"keep at most this many KB of text (default {DEFAULT_MAX_KB})")
-    g = sub.add_parser("fetch", help="fetch an https page through the guarded fetcher and fence it",
-                       description="Fetch an https page (every hop checked) and print it fenced.")
-    g.add_argument("url", help="https URL")
-    g.add_argument("--max-kb", type=_positive_kb, default=DEFAULT_MAX_KB,
-                   help=f"print at most this many KB of the page (default {DEFAULT_MAX_KB})")
     return p
 
 
@@ -125,20 +119,9 @@ def main(argv=None):
         args = _parser().parse_args(argv)
     except SystemExit as e:  # argparse: 0 for --help/--version, 2 for usage errors
         return e.code if isinstance(e.code, int) else 2
-    if args.command == "fence":
-        head, total = _read_stdin(args.max_kb * 1024)
-        return _emit_or_fail(fence(head, source=args.source, max_bytes=args.max_kb * 1024,
-                                   total_bytes=total))
-    from .fetch import FetchError, fetch_html, source_label
-    try:
-        html, final = fetch_html(args.url)
-    except Exception as e:  # every failure is exit 1, never a traceback
-        # Only FetchError text is fixed; any other message can quote the target (a header,
-        # a host name in a certificate error), so print just the exception's type.
-        why = str(e) if isinstance(e, FetchError) else type(e).__name__
-        _say(f"rea-shield: fetch refused or failed: {why}")
-        return 1
-    return _emit_or_fail(fence(html, source=source_label(final), max_bytes=args.max_kb * 1024))
+    head, total = _read_stdin(args.max_kb * 1024)
+    return _emit_or_fail(fence(head, source=args.source, max_bytes=args.max_kb * 1024,
+                               total_bytes=total))
 
 
 if __name__ == "__main__":

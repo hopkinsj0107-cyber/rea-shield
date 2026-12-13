@@ -22,19 +22,7 @@ First public release.
   replacement; a cut at `--max-kb` drops only a character it splits. `--max-kb` caps both
   output and how much of stdin is held in memory. A closed or full stderr never becomes a
   traceback.
-- `rea-shield fetch`: https-only page fetch that checks and pins every redirect hop, refuses
-  any host with a non-public address, using an explicit IANA special-purpose list that behaves
-  the same on every supported Python (IPv6 only inside 2000::/3; mapped, NAT64, 6to4 and Teredo
-  refused), and caps size, redirects and total time (one 30 s deadline across each DNS lookup,
-  connect, TLS handshake and every read). Python's http.client frames the body; before it
-  reads, ambiguous framing is refused (Transfer-Encoding with Content-Length, any coding but
-  `chunked`, a bad or repeated Content-Length), and a short body or a TLS stream cut without
-  close_notify is "incomplete response". Content-Type must be one well-formed field, parsed
-  with plain string splits (no regex), not prefix-matched. Error messages are fixed text,
-  and the source label is the origin only (scheme://host[:port]), so no path or query token
-  can leak. Output is fenced.
-- Exit codes: 0 ok, 1 fetch refused or failed (any failure) or the output could not be
-  written (closed pipe, full disk), 2 usage error.
+- Exit codes: 0 ok, 1 the output could not be written (closed pipe, full disk), 2 usage error.
 - CI installs pytest and setuptools from a hash-locked `requirements-ci.txt`.
 - `SKILL.md` rules for agents analysing untrusted targets.
 - `profiles/lean.md` and `tools/measure_tools.py`: REA's tool list cut from 285 tools to 67

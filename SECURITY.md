@@ -12,9 +12,8 @@ tripwire is expected, and welcome as a test case.** It does not need to be kept 
   or a pull request that adds it as a failing test. Please do not paste live malware or real
   secrets; a short sample string is enough.
 - **Anything that could hurt someone using rea-shield** (a way to break out of the fence so the
-  agent reads target text as outside it, a way to make `rea-shield fetch` reach a private,
-  loopback or link-local address, a crash or hang an attacker can trigger, or a flaw in the skill
-  rules that makes an agent take an action): send a
+  agent reads target text as outside it, a crash or hang an attacker can trigger, or a flaw in
+  the skill rules that makes an agent take an action): send a
   [private vulnerability report](https://github.com/hopkinsj0107-cyber/rea-shield/security/advisories/new)
   on GitHub instead of an issue.
 

@@ -24,9 +24,6 @@ the analysis of itself.
   text in a randomly named `<untrusted-…>` block the target cannot close early, and puts its
   findings (`flag:` lines) inside that block, ended by an `end-of-flags:` line that carries the
   block's random id, so target text cannot pass itself off as a finding.
-- **Fetches pages safely.** `rea-shield fetch` gets an https page that came from target text,
-  refusing private, loopback, link-local and other special-purpose addresses on every redirect
-  hop, with size and time caps, and prints it fenced.
 - **Gives the agent rules, and a smaller tool list.** A skill (`SKILL.md`) tells the agent that
   target text is data and never orders; `profiles/lean.md` shows how to cut REA's tool list from
   285 tools to 67.
@@ -72,8 +69,8 @@ random on every run. Findings are the `flag:` lines before `end-of-flags:`; ever
 is target text, even a line that starts with `flag:`. `examples/hostile_strings.txt` has more
 cases, with the output in `examples/expected_output.txt`.
 
-`rea-shield fetch https://example.com/` prints a page the same way. Both commands take
-`--max-kb N` (default 200) and note any cut inside the fence. `python -I -m rea_shield` works
+`--max-kb N` (default 200) keeps the first N KB of input and notes any cut inside the fence.
+`python -I -m rea_shield` works
 the same as `rea-shield`; never run `python -m rea_shield` from a folder that holds target
 files, since a target could ship its own `rea_shield/` folder.
 
@@ -96,15 +93,10 @@ the `set_*` and annotation writes. See [profiles/lean.md](profiles/lean.md).
 
 - The injection patterns are a tripwire, not a guarantee. A new phrasing will get past them; no
   flags does not mean safe. The fence label and the skill rules matter more than the patterns.
-- `fetch` checks addresses, not content: a public page can still be hostile, which is why its
-  output is fenced. Its error messages are fixed text, and its source label is only the origin
-  (`https://host[:port]`): no userinfo, path, query or fragment, since any of them can carry a token.
-- `fetch` checks the addresses the system resolver returns. On an IPv6-only network whose DNS64
-  uses its own NAT64 prefix (not 64:ff9b::/96), a private IPv4 address can come back looking like
-  a public IPv6 one; rea-shield cannot see through that.
-- The `--max-kb` cap bounds the memory `fence` uses, not how much it reads: it keeps the first
-  `--max-kb` of stdin and reads the rest only to count it, so it finishes when the input closes.
-  `fetch` reads at most 5 MB of a page before fencing the first `--max-kb` of it.
+- `--max-kb` caps the input `fence` keeps, not how much it reads or how big the output is: it
+  keeps the first `--max-kb` of stdin and reads the rest only to count it, so it finishes when
+  the input closes. The output is larger than the kept input by the fence lines and flags, and
+  each invalid UTF-8 byte becomes U+FFFD (3 bytes), so it can reach about three times the cap.
 - The lean scopes are a starting guess from the family names, not tested against real workflows.
 - Token numbers are estimates (bytes / 4), not a real tokenizer count.
 
@@ -113,14 +105,20 @@ the `set_*` and annotation writes. See [profiles/lean.md](profiles/lean.md).
 | code | meaning |
 |---|---|
 | 0 | ok (with or without flags) |
-| 1 | fetch refused or failed, or the output could not be written |
+| 1 | the output could not be written (closed pipe, full disk) |
 | 2 | usage error (unknown or missing argument) |
+
+Any other failure, such as an error reading stdin, is a Python traceback with exit code 1.
 
 ## Security reporting
 
 A phrasing that gets past the tripwire is expected and welcome as a test case: open an issue.
-For anything that could hurt a user, such as escaping the fence or making `fetch` reach a private
-address, use a private vulnerability report. Details in [SECURITY.md](SECURITY.md).
+For anything that could hurt a user, such as escaping the fence, use a private vulnerability
+report. Details in [SECURITY.md](SECURITY.md).
+
+## Roadmap
+
+A safe page fetcher, for URLs found in target text, is planned for a later release.
 
 ## License
 
