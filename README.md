@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/banner.svg" alt="rea-shield: target text with a hidden instruction is fenced as untrusted data; lean profile cuts 285 tools (~116k tokens) to 67 (~22k)" width="100%"></p>
+
 # rea-shield
 
 Defensive helpers for people who run [REA](https://github.com/morluto/rea) (reverse engineer
