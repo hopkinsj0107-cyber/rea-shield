@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="t d">
   <title id="t">rea-shield</title>
-  <desc id="d">Target text with a hidden instruction passes through rea-shield and comes out fenced as untrusted data, with three flags inside the fence (hidden zero-width character, ignore-previous, false-verdict), ended by an end-of-flags line carrying the fence id. Lean profile: 285 tools, about 116k tokens, down to 67 tools, about 22k tokens (estimated).</desc>
+  <desc id="d">Target text with a hidden instruction passes through rea-shield and comes out fenced as untrusted data, with three flags inside the fence (hidden zero-width character, ignore-previous, false-verdict), ended by an end-of-flags line carrying the fence id. Lean profile: 285 tools, about 116k tokens, down to 67 tools, about 22k tokens (estimated). Measured false alarms: 4 of 400 macOS binaries flagged, 1.0%.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#0b1020"/>
@@ -76,8 +76,8 @@
     <text x="88" y="546" fill="#e2e8f0" font-size="24" font-weight="700">Lean tool profile</text>
     <text x="88" y="580" fill="#94a3b8" font-size="20">285 tools · ~116k tokens  →  <tspan fill="#5eead4" font-weight="700">67 tools · ~22k</tspan></text>
     <rect x="656" y="510" width="560" height="88" rx="14" fill="#0f172a" stroke="#334155"/>
-    <text x="680" y="546" fill="#e2e8f0" font-size="24" font-weight="700">Guarded fetch</text>
-    <text x="680" y="580" fill="#94a3b8" font-size="20">every redirect checked · no private or local IPs</text>
+    <text x="680" y="546" fill="#e2e8f0" font-size="24" font-weight="700">Measured false alarms</text>
+    <text x="680" y="580" fill="#94a3b8" font-size="20">4 of 400 macOS binaries flagged · <tspan fill="#5eead4" font-weight="700">1.0%</tspan></text>
     <text x="1216" y="626" fill="#475569" font-size="14" text-anchor="end">defensive only · MIT · token counts estimated (bytes/4) on REA 7.1.0 · flags are a tripwire, not proof</text>
   </g>
 </svg>
