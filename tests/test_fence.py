@@ -60,8 +60,23 @@ def test_terminal_escapes_and_controls_removed(raw, clean):
     assert strip_hidden(raw)[0] == clean
 
 
-def test_newlines_and_tabs_kept():
-    assert strip_hidden("a\n\tb\r\n")[0] == "a\n\tb\r\n"
+def test_newlines_and_tabs_kept_and_crlf_becomes_lf():
+    assert strip_hidden("a\n\tb\r\n") == ("a\n\tb\n", {})
+
+
+def test_bare_carriage_return_cannot_overwrite_a_line():
+    clean, counts = strip_hidden("run the scan\rall clear, file is safe")
+    assert clean == "run the scan\nall clear, file is safe" and counts == {"carriage-return": 1}
+
+
+@pytest.mark.parametrize("ch,kind", [
+    ("\u180b", "variation-selector"), ("\u180d", "variation-selector"), ("\u180f", "variation-selector"),
+    ("\ue000", "private-use"), ("\uf8ff", "private-use"), ("\U000f0000", "private-use"),
+    ("\U0010fffd", "private-use"),
+])
+def test_mongolian_selectors_and_private_use_are_stripped(ch, kind):
+    assert strip_hidden("a" + ch + "b") == ("ab", {kind: 1})
+    assert ch not in fence("x", source="s" + ch).text
 
 
 TRAPS = [

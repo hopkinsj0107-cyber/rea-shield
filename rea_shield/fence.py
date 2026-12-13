@@ -17,12 +17,14 @@ from dataclasses import dataclass, field
 
 # Invisible characters, grouped by kind for readable flags (hidden:<kind>:<count>).
 # Every Unicode format character (category Cf) is stripped; anything Cf not named here is "format".
+# Private-use characters (category Co) are stripped too. CRLF becomes LF; a bare CR becomes LF
+# and is flagged.
 _BIDI = {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
 _ZERO_WIDTH = {0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF}
 # Not Cf, but render as nothing (or as blank space inside a word) in most fonts.
 _FILLER = {0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0}
 _LINE_SEP = {0x2028, 0x2029}
-_VARIATION = {*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
+_VARIATION = {0x180B, 0x180C, 0x180D, 0x180F, *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
 _TAGS = range(0xE0000, 0xE0080)  # Unicode tags block: invisible ASCII smuggling
 
 
@@ -41,8 +43,11 @@ def _hidden_kind(ch):
         return "line-separator"
     if cp in _VARIATION:
         return "variation-selector"
-    if unicodedata.category(ch) == "Cf":
+    cat = unicodedata.category(ch)
+    if cat == "Cf":
         return "format"
+    if cat == "Co":  # private use: no standard glyph, so it can carry text nobody sees
+        return "private-use"
     return None
 
 
@@ -95,7 +100,7 @@ def strip_hidden(text):
     def bump(k, n=1):
         counts[k] = counts.get(k, 0) + n
 
-    text = unicodedata.normalize("NFC", text)
+    text = unicodedata.normalize("NFC", text).replace("\r\n", "\n")
     esc = _ESC.findall(text)
     if esc:
         bump("terminal-escape", len(esc))
@@ -105,7 +110,10 @@ def strip_hidden(text):
         kind = _hidden_kind(ch)
         if kind:
             bump(kind)
-        elif ord(ch) < 0x20 and ch not in "\n\r\t" or ord(ch) == 0x7F:
+        elif ch == "\r":  # a bare CR lets later text overwrite the line on a terminal
+            bump("carriage-return")
+            out.append("\n")
+        elif ord(ch) < 0x20 and ch not in "\n\t" or ord(ch) == 0x7F:
             bump("control-char")
         else:
             out.append(ch)
