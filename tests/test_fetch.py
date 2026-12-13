@@ -342,11 +342,12 @@ def test_timeout_message_is_fixed_text(net, monkeypatch):
 
 
 @pytest.mark.parametrize("url,label", [
-    ("https://user:pw@a.example:8443/p/q?token=abc#frag", "https://a.example:8443/p/q"),
-    ("https://a.example", "https://a.example/"),
-    ("https://[2606:4700::1]/x;p=1?q", "https://[2606:4700::1]/x;p=1"),
+    ("https://user:pw@a.example:8443/p/q?token=abc#frag", "https://a.example:8443"),
+    ("https://a.example", "https://a.example"),
+    ("https://[2606:4700::1]/x;p=1?q", "https://[2606:4700::1]"),
+    ("https://a.example/s3cr3t-session-token/reset;jsessionid=abc", "https://a.example"),
 ])
-def test_source_label_drops_userinfo_query_and_fragment(url, label):
+def test_source_label_is_the_origin_only(url, label):
     assert prepass.source_label(url) == label
 
 

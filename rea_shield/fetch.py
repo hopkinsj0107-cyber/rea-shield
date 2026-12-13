@@ -76,7 +76,8 @@ class FetchError(ValueError):
 
 
 def source_label(url):
-    """The URL with userinfo, query and fragment removed: safe to show as a source label."""
+    """The URL's origin, scheme://host[:port]: safe to show as a source label. No userinfo,
+    path, query or fragment, since any of them can carry a token."""
     u = urllib.parse.urlsplit(url)
     host = u.hostname or ""
     if ":" in host:
@@ -85,7 +86,7 @@ def source_label(url):
         port = f":{u.port}" if u.port else ""
     except ValueError:
         port = ""
-    return f"{u.scheme}://{host}{port}{u.path or '/'}"
+    return f"{u.scheme}://{host}{port}"
 
 
 def _getaddrinfo(host, port, deadline):

@@ -97,8 +97,8 @@ the `set_*` and annotation writes. See [profiles/lean.md](profiles/lean.md).
 - The injection patterns are a tripwire, not a guarantee. A new phrasing will get past them; no
   flags does not mean safe. The fence label and the skill rules matter more than the patterns.
 - `fetch` checks addresses, not content: a public page can still be hostile, which is why its
-  output is fenced. Its error messages are fixed text, and its source label drops any userinfo,
-  query and fragment.
+  output is fenced. Its error messages are fixed text, and its source label is only the origin
+  (`https://host[:port]`): no userinfo, path, query or fragment, since any of them can carry a token.
 - `fetch` checks the addresses the system resolver returns. On an IPv6-only network whose DNS64
   uses its own NAT64 prefix (not 64:ff9b::/96), a private IPv4 address can come back looking like
   a public IPv6 one; rea-shield cannot see through that.
