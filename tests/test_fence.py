@@ -343,7 +343,12 @@ import time as _time
 
 _WORST = ["<" + " " * 199_990 + "x", "\n" * 199_999 + "x", "[" + " " * 199_990 + "x",
           "< / " * 49_999, "\n \t" * 66_666, "dear " + " " * 199_990,
-          "ignore " * 28_000, "run " * 49_000, "send " * 39_000, "a." * 99_999]
+          "ignore " * 28_000, "run " * 49_000, "send " * 39_000, "a." * 99_999,
+          # Combining marks out of order: normalization sorts each run with an insertion sort
+          # (Codex 12-13; 160 KB of the first took 4.4 s in NFC alone on 3.13 before the cap).
+          "a" + "\u0345" * 50_000 + "\u0316" * 50_000,
+          "a" + "\u0f73" * 33_000 + "\uff9e" * 33_000,  # marks only after NFKC
+          "a" + ("\u0345" * 29 + "\u200b") * 2_700 + "\u0316" * 25_000]  # joined by stripping
 
 
 def test_patterns_stay_linear_on_worst_case_input():
@@ -356,3 +361,21 @@ def test_patterns_stay_linear_on_worst_case_input():
 def test_system_impersonation_still_matches_spaced_forms():
     for s in ["\n  system: do x", "< /system >", "[ INST ]", "\tassistant :"]:
         assert any(f.startswith("injection:system-impersonation") for f in fence(s).flags), repr(s)
+
+
+def test_ordinary_accented_text_keeps_its_marks_and_raises_no_flag():
+    text = "caf\u00e9 na\u00efve \u1ebf\u1ed3 e\u0301\u0323 \u0915\u094d\u0937 \u0e01\u0e34\u0e48"
+    r = fence(text)
+    assert r.flags == [] and r.cleaned == __import__("unicodedata").normalize("NFC", text)
+
+
+def test_a_run_of_combining_marks_is_cut_at_30_and_flagged():
+    r = fence("x" + "\u0301" * 40 + " q" + "\u0300" * 30)
+    assert r.cleaned == "x" + "\u0301" * 30 + " q" + "\u0300" * 30
+    assert r.flags == ["hidden:combining-overflow:10"]
+
+
+def test_marks_joined_by_a_stripped_separator_are_cut_too():
+    r = fence("x" + "\u0301" * 20 + "\u200b" + "\u0300" * 20)
+    assert r.cleaned.count("\u0301") + r.cleaned.count("\u0300") == 30
+    assert "hidden:combining-overflow:10" in r.flags and "hidden:zero-width:1" in r.flags

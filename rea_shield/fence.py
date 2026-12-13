@@ -11,6 +11,7 @@ text is; the SKILL.md rules tell it what to do with that.
 Stdlib only.
 """
 import codecs
+import functools
 import re
 import secrets
 import unicodedata
@@ -27,6 +28,41 @@ _FILLER = {0x034F, 0x115F, 0x1160, 0x3164, 0xFFA0}
 _LINE_SEP = {0x2028, 0x2029}
 _VARIATION = {0x180B, 0x180C, 0x180D, 0x180F, *range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0)}
 _TAGS = range(0xE0000, 0xE0080)  # Unicode tags block: invisible ASCII smuggling
+
+# Unicode normalization sorts each run of combining marks with an insertion sort, so one long
+# run (out of order) takes quadratic time: 200 KB of them is seconds of CPU on every supported
+# Python. Real text never needs more than UAX #15's stream-safe limit of 30 in a row; marks past
+# it are dropped and counted (hidden:combining-overflow:<n>).
+_MAX_MARKS = 30
+
+
+@functools.lru_cache(maxsize=8192)
+def _mark_counts(ch):
+    """(leading, trailing, all) for ch's NFKD form: how many combining marks (non-starters) it
+    starts and ends with, and whether it is nothing but marks. NFKD counts, so a compatibility
+    character that becomes marks only under NFKC (U+FF9E, U+0F73) counts too."""
+    ccc = [unicodedata.combining(c) for c in unicodedata.normalize("NFKD", ch)]
+    lead = next((i for i, k in enumerate(ccc) if not k), len(ccc))
+    trail = next((i for i, k in enumerate(reversed(ccc)) if not k), len(ccc))
+    return lead, trail, lead == len(ccc)
+
+
+def _cap_mark_runs(text):
+    """text with every run of combining marks cut to _MAX_MARKS, and how many were dropped.
+    One pass, so normalizing the result is linear."""
+    out, run, dropped = [], 0, 0
+    for ch in text:
+        if ch < "\x80":
+            run = 0
+            out.append(ch)
+            continue
+        lead, trail, only_marks = _mark_counts(ch)
+        if run + lead > _MAX_MARKS:
+            dropped += 1
+            continue
+        run = run + lead if only_marks else trail
+        out.append(ch)
+    return ("".join(out) if dropped else text), dropped
 
 
 def _hidden_kind(ch):
@@ -103,6 +139,7 @@ def strip_hidden(text):
     def bump(k, n=1):
         counts[k] = counts.get(k, 0) + n
 
+    text, marks = _cap_mark_runs(text)  # before NFC, which is quadratic on a long run
     text = unicodedata.normalize("NFC", text).replace("\r\n", "\n")
     # A bare CR lets later text overwrite the line on a terminal. It becomes LF before the
     # escape match, so a string escape (which stops at LF) cannot eat text across it.
@@ -123,7 +160,12 @@ def strip_hidden(text):
             bump("control-char")
         else:
             out.append(ch)
-    return "".join(out), counts
+    # Again: stripping an invisible separator (U+200B, U+034F) can join short runs into one
+    # long run, and fence() runs NFKC on this result.
+    text, more = _cap_mark_runs("".join(out))
+    if marks + more:
+        bump("combining-overflow", marks + more)
+    return text, counts
 
 
 def find_injection(text):

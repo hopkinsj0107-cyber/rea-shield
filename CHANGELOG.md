@@ -15,7 +15,9 @@ First public release.
   variation selectors, Hangul fillers, U+034F, U+2028/U+2029) and terminal escapes, and flags
   common injection phrases, matched on NFKC text. Also strips private-use characters, the
   Mongolian variation selectors and bare carriage returns; an unterminated OSC/DCS escape no
-  longer hides the text after it. Flags go inside the fence, ended by an `end-of-flags:` line
+  longer hides the text after it. A run of more than 30 combining marks (UAX #15's stream-safe
+  limit, counted after NFKD) is cut to 30 and flagged `combining-overflow`, so Unicode
+  normalization stays linear on hostile input. Flags go inside the fence, ended by an `end-of-flags:` line
   carrying the fence's random id, so target text that starts with `flag:` cannot pass as a
   finding; target text imitating `end-of-flags` or a fence id is flagged as `fence-marker`; every
   injection pattern runs in linear time on worst-case input up to the 200 KB cap (tested); stderr gets only a count. Input is read as bytes and decoded as UTF-8 with
