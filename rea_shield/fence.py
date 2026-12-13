@@ -101,6 +101,12 @@ def strip_hidden(text):
         counts[k] = counts.get(k, 0) + n
 
     text = unicodedata.normalize("NFC", text).replace("\r\n", "\n")
+    # A bare CR lets later text overwrite the line on a terminal. It becomes LF before the
+    # escape match, so a string escape (which stops at LF) cannot eat text across it.
+    cr = text.count("\r")
+    if cr:
+        bump("carriage-return", cr)
+        text = text.replace("\r", "\n")
     esc = _ESC.findall(text)
     if esc:
         bump("terminal-escape", len(esc))
@@ -110,9 +116,6 @@ def strip_hidden(text):
         kind = _hidden_kind(ch)
         if kind:
             bump(kind)
-        elif ch == "\r":  # a bare CR lets later text overwrite the line on a terminal
-            bump("carriage-return")
-            out.append("\n")
         elif ord(ch) < 0x20 and ch not in "\n\t" or ord(ch) == 0x7F:
             bump("control-char")
         else:
