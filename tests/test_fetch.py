@@ -28,7 +28,7 @@ class _H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.hosts.append(self.headers.get("Host"))
         p = self.path.split("?")[0]
-        if p == "/ok":
+        if p in ("/ok", "/semi;v=1"):
             body = PAGE.encode()
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -354,3 +354,8 @@ def test_broken_or_short_responses_are_controlled_failures(net, path, msg):
 def test_unparseable_content_length_does_not_crash(net):
     html, _ = prepass.fetch_html("https://public.test/bad-length")  # read to close, like no length
     assert html == "<p>x"
+
+
+def test_path_parameters_are_sent_unchanged(net):
+    html, final = prepass.fetch_html("https://public.test/semi;v=1?q=2")
+    assert "Hello" in html and final == "https://public.test/semi;v=1?q=2"

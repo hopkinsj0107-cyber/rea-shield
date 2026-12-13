@@ -110,7 +110,7 @@ def _getaddrinfo(host, port, deadline):
 def _resolve_public(url, deadline):
     """https only; resolve ONCE per hop, within the deadline; refuse if ANY answer is
     non-public. Returns (host, port, ip)."""
-    u = urllib.parse.urlparse(url)
+    u = urllib.parse.urlsplit(url)
     if u.scheme != "https" or not u.hostname:
         raise FetchError("refusing a non-https url")
     port = u.port or 443
@@ -211,7 +211,7 @@ def fetch_html(url):
 def _fetch(url, deadline):
     for hop in range(MAX_REDIRECTS + 1):
         host, port, ip = _resolve_public(url, deadline)
-        u = urllib.parse.urlparse(url)
+        u = urllib.parse.urlsplit(url)  # urlsplit keeps ";params" in the path
         conn = _PinnedHTTPS(host, port, ip, deadline)
         try:
             conn.request("GET", (u.path or "/") + (f"?{u.query}" if u.query else ""),
