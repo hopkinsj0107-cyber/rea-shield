@@ -2,7 +2,10 @@
 
 Every redirect hop is checked and pinned: https only, DNS resolved once, any
 non-public answer refuses the whole fetch, and the checked IP is the one dialled.
-Private, loopback, link-local, CGNAT and IPv4-hidden-in-IPv6 ranges are refused.
+Non-public addresses are refused by an explicit IANA special-purpose list that
+behaves the same on every supported Python: private, loopback, link-local, CGNAT,
+documentation, benchmarking, multicast, reserved, and IPv4 hidden in IPv6 (mapped,
+NAT64 including local-use 64:ff9b:1::/48, 6to4, Teredo).
 Body, redirect and time caps apply; the 30 s time cap is one deadline for the whole
 fetch, enforced at connect, TLS handshake and every read and write. Stdlib only. Ported from a personal tool, MIT.
 """
@@ -19,27 +22,49 @@ MAX_REDIRECTS = 5
 FETCH_SECONDS = 30            # whole fetch, all hops
 USER_AGENT = "rea-shield/0.1 (+defensive fetch)"
 REDIRECTS = {301, 302, 303, 307, 308}
-CGNAT = ipaddress.ip_network("100.64.0.0/10")
-NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+# The address policy is this explicit list, not ipaddress's is_global/is_private: those
+# change between Python versions (3.9 calls 192.0.0.8 and 3fff::1 global; 3.13 does not).
+# Source: the IANA IPv4 and IPv6 Special-Purpose Address Registries, refusing every block
+# that is not globally reachable, plus a few that are but are anycast/relay plumbing.
+_V4_BLOCKED = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8",        # "this network"
+    "10.0.0.0/8",       # private
+    "100.64.0.0/10",    # CGNAT shared space
+    "127.0.0.0/8",      # loopback
+    "169.254.0.0/16",   # link-local (cloud metadata lives here)
+    "172.16.0.0/12",    # private
+    "192.0.0.0/24",     # IETF protocol assignments (incl. dummy 192.0.0.8, PCP/TURN anycast)
+    "192.0.2.0/24",     # TEST-NET-1
+    "192.88.99.0/24",   # deprecated 6to4 relay anycast
+    "192.168.0.0/16",   # private
+    "198.18.0.0/15",    # benchmarking
+    "198.51.100.0/24",  # TEST-NET-2
+    "203.0.113.0/24",   # TEST-NET-3
+    "224.0.0.0/4",      # multicast
+    "240.0.0.0/4",      # reserved, incl. limited broadcast 255.255.255.255
+)]
+# IPv6 must sit in global unicast 2000::/3. That alone refuses loopback, unspecified,
+# IPv4-mapped/compatible, NAT64 (64:ff9b::/96 and local-use 64:ff9b:1::/48), discard
+# (100::/64), dummy (100:0:0:1::/64), SRv6 SIDs (5f00::/16), ULA, link-local, site-local
+# and multicast. Inside 2000::/3 these are refused too:
+_V6_GLOBAL_UNICAST = ipaddress.ip_network("2000::/3")
+_V6_BLOCKED = [ipaddress.ip_network(n) for n in (
+    "2001::/23",        # IETF protocol assignments (incl. Teredo 2001::/32, benchmarking, ORCHID)
+    "2001:db8::/32",    # documentation
+    "2002::/16",        # 6to4 (IPv4 hidden in IPv6)
+    "3fff::/20",        # documentation (RFC 9637)
+)]
 
 
 def _is_public_ip(a):
-    """True only for a globally routable unicast address, after unwrapping IPv4 hidden in IPv6."""
+    """True only for an address outside every special-purpose block listed above."""
     ip = ipaddress.ip_address(a)
-    if ip.version == 6:
-        if ip.scope_id:
-            return False
-        embedded = [ip.ipv4_mapped, ip.sixtofour, ip.teredo and ip.teredo[1]]
-        if ip in NAT64:
-            embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
-        if any(e and not _is_public_ip(str(e)) for e in embedded):
-            return False
-        if ip.is_site_local:  # fec0::/10, deprecated but still not public
-            return False
-    elif ip in CGNAT:
+    if ip.version == 4:
+        return not any(ip in n for n in _V4_BLOCKED)
+    if ip.scope_id:
         return False
-    return ip.is_global and not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
-                                 or ip.is_reserved or ip.is_unspecified)
+    return ip in _V6_GLOBAL_UNICAST and not any(ip in n for n in _V6_BLOCKED)
 
 
 def _resolve_public(url):

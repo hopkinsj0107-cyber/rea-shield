@@ -250,7 +250,22 @@ def test_non_public_addresses(ip):
     assert not prepass._is_public_ip(ip)
 
 
-@pytest.mark.parametrize("ip", ["93.184.215.14", "1.1.1.1", "2606:4700:4700::1111"])
+# IANA special-purpose blocks that some supported Pythons' ipaddress still calls global
+# (3.9 admits 192.0.0.8 and 3fff::1; 3.13 admits 192.0.0.9, 192.88.99.1, 2001:20::1).
+# The policy is the explicit list in fetch.py, so every interpreter must agree.
+@pytest.mark.parametrize("ip", [
+    "192.0.0.8", "192.0.0.9", "192.0.0.170", "192.0.2.1", "192.88.99.1", "198.18.0.1", "198.19.255.255",
+    "198.51.100.1", "203.0.113.1", "240.0.0.1", "100::1", "100:0:0:1::1", "2001::1", "2001:2::1",
+    "2001:10::1", "2001:20::1", "2001:db8::1", "3fff::1", "5f00::1",
+    "64:ff9b:1::a9fe:a9fe", "64:ff9b:1::7f00:1", "64:ff9b::808:808", "::ffff:8.8.8.8",
+    "2002:808:808::1", "2001:0:4136:e378:8000:63bf:3fff:fdd2", "::8.8.8.8",
+])
+def test_special_purpose_addresses_refused_on_every_python(ip):
+    assert not prepass._is_public_ip(ip)
+
+
+@pytest.mark.parametrize("ip", ["93.184.215.14", "1.1.1.1", "2606:4700:4700::1111", "8.8.8.8",
+                                "2a00:1450:4001:80b::200e", "192.0.1.1", "192.88.98.1", "198.20.0.1"])
 def test_public_addresses(ip):
     assert prepass._is_public_ip(ip)
 
