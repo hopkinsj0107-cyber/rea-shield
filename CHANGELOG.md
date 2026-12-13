@@ -17,7 +17,7 @@ First public release.
   Mongolian variation selectors and bare carriage returns; an unterminated OSC/DCS escape no
   longer hides the text after it. Flags go inside the fence, ended by an `end-of-flags:` line
   carrying the fence's random id, so target text that starts with `flag:` cannot pass as a
-  finding; stderr gets only a count. Input is read as bytes and decoded as UTF-8 with
+  finding; target text imitating `end-of-flags` or a fence id is flagged as `fence-marker`; stderr gets only a count. Input is read as bytes and decoded as UTF-8 with
   replacement. `--max-kb` caps both output and how much of stdin is held in memory.
 - `rea-shield fetch`: https-only page fetch that checks and pins every redirect hop, refuses
   any host with a non-public address, using an explicit IANA special-purpose list that behaves

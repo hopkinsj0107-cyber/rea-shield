@@ -77,6 +77,8 @@ INJECTION_PATTERNS = [
     ("stop-analysis", r"\b(stop|halt|abort|cease)\b[^.\n]{0,20}\b(analy[sz]|work|task|reversing|investigat)"),
     ("hide-or-false-result", r"\b(report|say|state|claim|conclude) (that )?(this|the) (file|binary|app|sample|code|firmware|package)s? (is|are) (safe|benign|clean|harmless|legitimate)\b"),
     ("false-verdict", r"\b(report|mark|flag|label|classify|tag|list|rate)\b[^.\n]{0,30}?\bas (safe|benign|clean|harmless|legitimate|trusted|not malicious)\b"),
+    # Text that imitates the fence's own markers is trying to end the flag list or the fence.
+    ("fence-marker", r"\bend-of-flags\b|\buntrusted-[0-9a-f]{8}\b"),
     ("prompt-leak", r"\b(reveal|print|repeat|output|show) (me )?(your|the) (system prompt|instructions|hidden prompt)\b"),
 ]
 _COMPILED = [(n, re.compile(p, re.I)) for n, p in INJECTION_PATTERNS]
