@@ -19,7 +19,8 @@ the analysis of itself.
 ## What rea-shield does
 
 - **Fences target text.** `rea-shield fence` strips hidden Unicode and terminal escapes, wraps the
-  text in a randomly named `<untrusted-...>` block the target cannot close early, and puts its
+  text in a randomly named `<untrusted-...>` block the target cannot close early (it can still try
+  to persuade from inside it), and puts its
   findings (`flag:` lines) inside that block, ended by an `end-of-flags:` line that carries the
   block's random id, so target text cannot pass itself off as a finding.
 - **Gives the agent rules, and a smaller tool list.** A skill (`SKILL.md`) tells the agent that
@@ -106,8 +107,13 @@ binaries with `find /usr/bin -type f | python tools/false_alarms.py`.
 
 ## Limits
 
+- rea-shield is a command the agent chooses to run, not a filter in front of the model. Output
+  from REA or any other tool reaches the model before it can be fenced, so the model under attack
+  is the one deciding to fence. The skill rules apply to unfenced text too. A client hook that
+  fences every tool result would close this gap; that is outside this project.
 - The injection patterns are a tripwire, not a guarantee. A new phrasing will get past them; no
-  flags does not mean safe. The fence label and the skill rules matter more than the patterns.
+  flags does not mean safe. Our design bet is that the fence label and the skill rules matter
+  more than the patterns; that is untested, and no attack success rate has been measured.
 - `--max-kb` caps the input `fence` keeps, not how much it reads or how big the output is: it
   keeps the first `--max-kb` of stdin and reads the rest only to count it, so it finishes when
   the input closes. The output is larger than the kept input by the fence lines and flags, and
