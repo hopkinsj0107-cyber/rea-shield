@@ -46,10 +46,14 @@ def _hidden_kind(ch):
     return None
 
 
-# ANSI/terminal escapes: CSI, OSC (BEL or ST terminated), DCS/PM/APC/SOS, two-byte ESC, bare C1.
+# ANSI/terminal escapes: CSI, OSC/DCS/PM/APC/SOS, two-byte ESC, bare C1.
+# A string escape (OSC/DCS/...) is removed whole only when it is terminated (BEL or ST)
+# within _MAX_STRING_ESC characters on one line. Otherwise only its two-byte introducer
+# goes and the rest stays visible, so an unterminated `ESC ]` cannot hide what follows.
+_MAX_STRING_ESC = 512
 _ESC = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]"
-    r"|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?"
+    r"|\x1b[\]PX^_][^\x07\x1b\n]{0,%d}(?:\x07|\x1b\\)" % _MAX_STRING_ESC +
     r"|\x1b[@-Z\\-_]"
     r"|[\x80-\x9f]"
 )
