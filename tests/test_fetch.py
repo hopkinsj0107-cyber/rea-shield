@@ -15,6 +15,21 @@ PAGE = "<html><head><title>Fake page</title></head><body><article><h1>Hello</h1>
        "<p>" + "This public page is about weather. " * 20 + "</p></article></body></html>"
 
 
+_HEAD = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+RAW = {
+    "dup-length": _HEAD + b"Content-Length: 4\r\nContent-Length: 4\r\n\r\n<p>x",
+    "two-lengths": _HEAD + b"Content-Length: 4\r\nContent-Length: 9\r\n\r\n<p>x",
+    "list-length": _HEAD + b"Content-Length: 4, 4\r\n\r\n<p>x",
+    "signed-length": _HEAD + b"Content-Length: +4\r\n\r\n<p>x",
+    "ragged-close": _HEAD + b"Connection: close\r\n\r\n<p>cut off",
+    "two-types": b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                 b"Content-Type: text/plain\r\nContent-Length: 4\r\n\r\n<p>x",
+    "listed-type": b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8, application/pdf\r\n"
+                   b"Content-Length: 4\r\n\r\n<p>x",
+    "bare-param": b"HTTP/1.1 200 OK\r\nContent-Type: text/html; x\r\nContent-Length: 4\r\n\r\n<p>x",
+}
+
+
 class _H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -99,6 +114,16 @@ class _H(BaseHTTPRequestHandler):
             self.close_connection = True
         elif p == "/bad-length":
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ignore\r\n\r\n<p>x")
+            self.close_connection = True
+        elif p.startswith("/raw/"):  # a hand-written response, then a hang-up with no TLS close_notify
+            self.wfile.write(RAW[p.split("/")[2]])
+            self.close_connection = True
+        elif p == "/close-clean":  # body delimited by a proper TLS close (close_notify sent)
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<p>whole")
+            try:
+                self.connection.unwrap()
+            except OSError:
+                pass
             self.close_connection = True
         elif p.startswith("/typed/"):
             ctype = {"mixed": 'Text/HTML; Charset="ISO-8859-1"', "xhtml": "application/XHTML+xml",
@@ -353,7 +378,7 @@ def test_source_label_is_the_origin_only(url, label):
 
 @pytest.mark.parametrize("path,msg", [
     ("/short", "incomplete response"),
-    ("/short-chunked", "HTTP protocol error"),
+    ("/short-chunked", "incomplete response"),  # hang-up mid-chunk, no TLS close
     ("/bad-status", "HTTP protocol error"),
 ])
 def test_broken_or_short_responses_are_controlled_failures(net, path, msg):
@@ -362,9 +387,35 @@ def test_broken_or_short_responses_are_controlled_failures(net, path, msg):
     assert str(e.value) == msg
 
 
-def test_unparseable_content_length_does_not_crash(net):
-    html, _ = prepass.fetch_html("https://public.test/bad-length")  # read to close, like no length
-    assert html == "<p>x"
+@pytest.mark.parametrize("path", ["/bad-length", "/raw/dup-length", "/raw/two-lengths",
+                                  "/raw/list-length", "/raw/signed-length"])
+def test_unparseable_or_repeated_content_length_is_refused(net, path):
+    with pytest.raises(prepass.FetchError) as e:
+        prepass.fetch_html("https://public.test" + path)
+    assert str(e.value) == "bad response"
+
+
+def test_close_delimited_body_without_a_tls_close_is_incomplete(net):
+    with pytest.raises(prepass.FetchError) as e:
+        prepass.fetch_html("https://public.test/raw/ragged-close")
+    assert str(e.value) == "incomplete response"
+
+
+def test_close_delimited_body_with_a_clean_tls_close_is_accepted(net):
+    html, _ = prepass.fetch_html("https://public.test/close-clean")
+    assert html == "<p>whole"
+
+
+def test_several_content_type_fields_are_refused(net):
+    with pytest.raises(prepass.FetchError) as e:
+        prepass.fetch_html("https://public.test/raw/two-types")
+    assert str(e.value) == "bad response"
+
+
+@pytest.mark.parametrize("path", ["/raw/listed-type", "/raw/bare-param"])
+def test_malformed_content_type_value_is_refused(net, path):
+    with pytest.raises(prepass.FetchError, match="not an HTML page"):
+        prepass.fetch_html("https://public.test" + path)
 
 
 def test_path_parameters_are_sent_unchanged(net):

@@ -180,7 +180,10 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
         try:
             raw.settimeout(_time_left(self._deadline))  # bounds the whole TLS handshake
             self._context.sslsocket_class = _DeadlineSSLSocket
-            sock = self._context.wrap_socket(raw, server_hostname=self.host)
+            # A TCP close without TLS close_notify is an error, not an end of body: an
+            # attacker on the path could otherwise cut a close-delimited page short.
+            sock = self._context.wrap_socket(raw, server_hostname=self.host,
+                                             suppress_ragged_eofs=False)
         except BaseException:
             raw.close()
             raise
@@ -191,11 +194,21 @@ class _PinnedHTTPS(http.client.HTTPSConnection):
 HTML_TYPES = {"text/html", "application/xhtml+xml"}
 
 
+_TOKEN = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+# RFC 9110 media-type: type "/" subtype *( OWS ";" OWS [ name "=" ( token / quoted-string ) ] )
+_MEDIA_TYPE = re.compile(r'%s/%s(?:[ \t]*;[ \t]*(?:%s=(?:%s|"(?:[^"\\]|\\.)*"))?)*[ \t]*'
+                         % (_TOKEN, _TOKEN, _TOKEN, _TOKEN))
+
+
 def _media_type(header):
-    """(lowercased type/subtype, charset or None) from a Content-Type header value."""
+    """(lowercased type/subtype, charset or None) from one Content-Type header value.
+    A value that is not exactly one well-formed media type gives ("", None)."""
+    header = header.strip()
+    if not _MEDIA_TYPE.fullmatch(header):
+        return "", None
     m = email.message.Message()
     m["Content-Type"] = header
-    return m.get_content_type() if header else "", m.get_content_charset()
+    return m.get_content_type(), m.get_content_charset()
 
 
 def _decode(body, charset):
@@ -216,6 +229,8 @@ def fetch_html(url):
         raise FetchError("HTTP protocol error")
     except socket.timeout:
         raise FetchError(f"timed out (limit {FETCH_SECONDS:g} s for the whole fetch)")
+    except ssl.SSLEOFError:  # the server hung up without closing TLS: the body may be cut short
+        raise FetchError("incomplete response")
 
 
 def _fetch(url, deadline):
@@ -233,10 +248,18 @@ def _fetch(url, deadline):
                 continue
             if not 200 <= r.status < 300:
                 raise FetchError(f"fetch failed: HTTP {int(r.status)}")
-            ctype, charset = _media_type(r.getheader("Content-Type") or "")
+            # Framing and type must be unambiguous: one Content-Length of plain digits (if
+            # any) and exactly one Content-Type field.
+            lengths = r.msg.get_all("Content-Length") or []
+            types = r.msg.get_all("Content-Type") or []
+            if len(lengths) > 1 or (lengths and not re.fullmatch(r"[0-9]+", lengths[0].strip())):
+                raise FetchError("bad response")
+            if len(types) > 1:
+                raise FetchError("bad response")
+            ctype, charset = _media_type(types[0] if types else "")
             if ctype not in HTML_TYPES:
                 raise FetchError("not an HTML page")
-            declared = r.length  # http.client's parse: None if chunked, absent or unparseable
+            declared = r.length  # None if chunked or absent; checked above to be plain digits
             if declared is not None and declared > MAX_BYTES:
                 raise FetchError(f"page too large (over {MAX_BYTES // 2**20} MB)")
             chunks, size = [], 0

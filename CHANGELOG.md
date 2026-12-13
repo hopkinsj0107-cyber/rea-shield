@@ -23,9 +23,11 @@ First public release.
   any host with a non-public address, using an explicit IANA special-purpose list that behaves
   the same on every supported Python (IPv6 only inside 2000::/3; mapped, NAT64, 6to4 and Teredo
   refused), and caps size, redirects and total time (one 30 s deadline across each DNS lookup,
-  connect, TLS handshake and every read). Short or broken responses are refused. Content-Type
-  is parsed, not prefix-matched. Error messages are fixed text, and the source label is the
-  origin only (scheme://host[:port]), so no path or query token can leak. Output is fenced.
+  connect, TLS handshake and every read). Short or broken responses are refused, including a
+  bad or repeated Content-Length and a TLS stream cut without close_notify. Content-Type
+  must be one well-formed field, parsed, not prefix-matched. Error messages are fixed text,
+  and the source label is the origin only (scheme://host[:port]), so no path or query token
+  can leak. Output is fenced.
 - Exit codes: 0 ok, 1 fetch refused or failed (any failure), 2 usage error.
 - CI installs pytest and setuptools from a hash-locked `requirements-ci.txt`.
 - `SKILL.md` rules for agents analysing untrusted targets.
