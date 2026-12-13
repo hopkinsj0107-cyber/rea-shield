@@ -54,7 +54,7 @@ def _emit(r):
 
 
 def _silence(stream):
-    """Point a stream that failed at /dev/null, so the interpreter's exit flush cannot fail on it again."""
+    """Point a failed stream at /dev/null, so the interpreter's exit flush cannot fail on it again."""
     try:
         fd = os.open(os.devnull, os.O_WRONLY)
         try:

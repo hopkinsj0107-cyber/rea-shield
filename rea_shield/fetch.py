@@ -235,7 +235,7 @@ def fetch_html(url):
     deadline = time.monotonic() + FETCH_SECONDS
     try:
         return _fetch(url, deadline)
-    except (http.client.IncompleteRead, ssl.SSLEOFError):  # cut short, or TCP closed without TLS close_notify
+    except (http.client.IncompleteRead, ssl.SSLEOFError):  # short, or no TLS close_notify
         raise FetchError("incomplete response")
     except http.client.HTTPException:  # bad status line, bad chunk size, too many headers
         raise FetchError("bad response")
