@@ -2,8 +2,6 @@
 
 # rea-shield
 
-Unofficial community add-on. Not affiliated with or endorsed by morluto/rea.
-
 Defensive helpers for people who point an AI agent at untrusted targets with
 [REA](https://github.com/morluto/rea) (reverse engineer anything) or any other reverse-engineering
 agent. Status: v0.1, small, and not yet tested against real hostile samples.
@@ -139,4 +137,4 @@ A safe page fetcher, for URLs found in target text, is planned for a later relea
 
 ## License
 
-MIT. Copyright Josh Hopkins. See [LICENSE](LICENSE).
+MIT. Copyright hopkinsj0107-cyber. See [LICENSE](LICENSE).

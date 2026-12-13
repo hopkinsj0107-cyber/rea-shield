@@ -34,7 +34,7 @@ def test_build_system_and_explicit_package_list():
 def test_project_metadata():
     p = _toml()["project"]
     assert p["license"] == "MIT" and p["license-files"] == ["LICENSE"]
-    assert p["authors"] == [{"name": "Josh Hopkins"}]
+    assert p["authors"] == [{"name": "hopkinsj0107-cyber"}]
     assert p["readme"] == "README.md" and p["requires-python"] == ">=3.9"
     assert not any(c.startswith("License ::") for c in p["classifiers"])  # PEP 639 forbids both
     assert "Programming Language :: Python :: 3.9" in p["classifiers"]
