@@ -23,7 +23,11 @@ def test_version_matches_pyproject():
 def test_build_system_and_explicit_package_list():
     t = _toml()
     assert t["build-system"]["build-backend"] == "setuptools.build_meta"
-    assert any(r.replace(" ", "").startswith("setuptools>=77") for r in t["build-system"]["requires"])
+    # Bounded so an isolated source install cannot pick up a brand-new setuptools; the range
+    # holds the version the CI lock builds with.
+    assert t["build-system"]["requires"] == ["setuptools>=80,<81"]
+    lock = (ROOT / "requirements-ci.txt").read_text(encoding="utf-8")
+    assert re.search(r"^setuptools==80\.", lock, re.M)
     assert t["tool"]["setuptools"]["packages"] == ["rea_shield"]
 
 
