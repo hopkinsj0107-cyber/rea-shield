@@ -43,7 +43,7 @@ def _read_stdin(limit):
 
 
 def _emit(r):
-    """Fenced text (flags included) to stdout; only a count to stderr, never target text."""
+    """Fenced text (flags included) to stdout."""
     out = getattr(sys.stdout, "buffer", None)
     if out is None:
         print(r.text)
@@ -51,22 +51,42 @@ def _emit(r):
         sys.stdout.flush()
         out.write(r.text.encode("utf-8", "replace") + b"\n")
         out.flush()
-    n = len(r.flags)
-    print(f"rea-shield: {n} flag{'' if n == 1 else 's'}", file=sys.stderr)
+
+
+def _silence(stream):
+    """Point a stream that failed at /dev/null, so the interpreter's exit flush cannot fail on it again."""
+    try:
+        fd = os.open(os.devnull, os.O_WRONLY)
+        try:
+            os.dup2(fd, stream.fileno())
+        finally:
+            os.close(fd)
+    except (AttributeError, OSError, ValueError):
+        pass
+
+
+def _say(msg):
+    """One line to stderr, best effort: a closed or full stderr must not become a traceback."""
+    if sys.stderr is None:  # print(file=None) would write to stdout
+        return
+    try:
+        print(msg, file=sys.stderr, flush=True)
+    except (OSError, ValueError):
+        _silence(sys.stderr)
 
 
 def _emit_or_fail(r):
-    """_emit, with a closed pipe or full disk as exit 1 and a fixed message, never a traceback."""
+    """_emit, with a closed pipe or full disk as exit 1 and a fixed message, never a traceback.
+    Then only a count goes to stderr, never target text."""
     try:
         _emit(r)
-        return 0
     except OSError as e:
-        try:  # point stdout at /dev/null so the interpreter's exit flush cannot fail again
-            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        except (AttributeError, OSError, ValueError):
-            pass
-        print(f"rea-shield: could not write the output: {type(e).__name__}", file=sys.stderr)
+        _silence(sys.stdout)
+        _say(f"rea-shield: could not write the output: {type(e).__name__}")
         return 1
+    n = len(r.flags)
+    _say(f"rea-shield: {n} flag{'' if n == 1 else 's'}")
+    return 0
 
 
 def _positive_kb(s):
@@ -116,7 +136,7 @@ def main(argv=None):
         # Only FetchError text is fixed; any other message can quote the target (a header,
         # a host name in a certificate error), so print just the exception's type.
         why = str(e) if isinstance(e, FetchError) else type(e).__name__
-        print(f"rea-shield: fetch refused or failed: {why}", file=sys.stderr)
+        _say(f"rea-shield: fetch refused or failed: {why}")
         return 1
     return _emit_or_fail(fence(html, source=source_label(final), max_bytes=args.max_kb * 1024))
 

@@ -176,3 +176,36 @@ def test_output_write_errors_exit_one_with_a_fixed_message(monkeypatch, capsys, 
     argv = ["fetch", "https://a.example/"] if command == "fetch" else ["fence"]
     assert main(argv) == 1
     assert capsys.readouterr().err == f"rea-shield: could not write the output: {type(exc).__name__}\n"
+
+
+class _BrokenStderr(_FullStdout):
+    def __init__(self):
+        super().__init__(OSError(28, "No space left on device"))
+
+
+def test_a_failed_stderr_write_after_good_output_still_exits_zero(monkeypatch, capsys):
+    _fake_fetch(monkeypatch, "<p>hi</p>")
+    monkeypatch.setattr("sys.stderr", _BrokenStderr())
+    assert main(["fetch", "https://a.example/"]) == 0
+    assert "<p>hi</p>" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("command", ["fetch", "fence"])
+def test_stdout_and_stderr_both_failing_exits_one_without_a_traceback(monkeypatch, command):
+    import io
+    _fake_fetch(monkeypatch, "<p>hi</p>")
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"hi")))
+    monkeypatch.setattr("sys.stdout", _FullStdout(BrokenPipeError(32, "Broken pipe")))
+    monkeypatch.setattr("sys.stderr", _BrokenStderr())
+    assert main(["fetch", "https://a.example/"] if command == "fetch" else ["fence"]) == 1
+
+
+def test_fetch_refusal_with_a_broken_stderr_exits_one(monkeypatch):
+    monkeypatch.setattr("sys.stderr", _BrokenStderr())
+    assert main(["fetch", "http://a.example/"]) == 1
+
+
+def test_no_stderr_at_all_writes_nothing_to_stdout(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stderr", None)
+    assert main(["fetch", "http://a.example/"]) == 1
+    assert capsys.readouterr().out == ""
