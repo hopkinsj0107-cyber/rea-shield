@@ -26,6 +26,8 @@ First public release.
   invalid bytes make the output larger. A closed or full stderr never becomes a traceback.
 - Exit codes: 0 ok, 1 the output could not be written (closed pipe, full disk), 2 usage error.
   Any other failure, such as an error reading stdin, is a Python traceback (exit code 1).
+- `tools/false_alarms.py`: false-alarm count on benign binaries (`strings -n 6`); 4 of 400
+  macOS system binaries (1.0%) flagged.
 - CI installs pytest and setuptools from a hash-locked `requirements-ci.txt`.
 - `SKILL.md` rules for agents analysing untrusted targets.
 - `profiles/lean.md` and `tools/measure_tools.py`: REA's tool list cut from 285 tools to 67

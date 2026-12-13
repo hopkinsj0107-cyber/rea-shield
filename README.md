@@ -89,6 +89,20 @@ REA's `REA_MCP_TOOL_FAMILIES` setting limits which tools the MCP server advertis
 `lean` is not read-only: it still includes `capture_process_scenario`, which runs a command, and
 the `set_*` and annotation writes. See [profiles/lean.md](profiles/lean.md).
 
+## Measured false alarms
+
+`tools/false_alarms.py` runs `strings -n 6` on a list of binaries and fences each output. On
+400 macOS binaries from `/bin`, `/usr/bin` and `/usr/sbin` (4.9 MB of strings), 4 binaries
+(1.0%) got an injection flag:
+
+- `csh` and `tcsh`: "act as a login" (`role-reset`);
+- `curl-config` (`exfiltration`);
+- `ex`: "Execute <command> before" (`tool-or-exec-demand`).
+
+Those binaries are benign, so this is a false-alarm rate, not a detection rate: it says how
+often ordinary text trips a flag, not how many real injections get caught. Run it on your own
+binaries with `find /usr/bin -type f | python tools/false_alarms.py`.
+
 ## Limits
 
 - The injection patterns are a tripwire, not a guarantee. A new phrasing will get past them; no
