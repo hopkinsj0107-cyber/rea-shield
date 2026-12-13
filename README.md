@@ -125,18 +125,18 @@ binaries with `find /usr/bin -type f | python tools/false_alarms.py`.
 
 ## How it's reviewed
 
-1. **Two AI code reviews.** Two AI reviewers check each change separately, and a push is
-   blocked unless both pass on the newest commit. A fix is a new commit, so it needs both
-   passes again.
-2. **An evidence review of the README's claims**, first run on 2026-12-13, just after v0.1.0
-   was published. It asked of each claim: is the sample big enough, is there a control, could
+1. **Two AI code reviews.** Two AI reviewers check each change separately. A local push gate
+   blocks a push unless both passed the newest unpushed commit, so a fix commit needs two
+   fresh passes.
+2. **An evidence review of the README's claims**, run on 2026-12-13, just after v0.1.0
+   was published. It asked five questions: is the sample big enough, is there a control, could
    something else explain it, does the cause lead to the effect, and is it measured or only
    asserted? It found two problems, fixed the same day: the claim that the fence and skill
    rules matter more than the patterns is now marked untested, and the opt-in limit is now
    first under Limits. We plan to run it again before each release.
-3. **An OODA pass** (observe, orient, decide, act) against what the project is for, also first
-   run on 2026-12-13. It set what to watch in the first week and what would justify a 0.1.1.
-4. **Tests.** CI runs the suite on Python 3.9 and 3.13 on every push and pull request.
+3. **An OODA pass** (observe, orient, decide, act) against what the project is for, also run on
+   2026-12-13. It set what to watch in the first week and what would justify a 0.1.1.
+4. **Tests.** CI runs the suite on Python 3.9 and 3.13 on push and pull request.
 
 AI helps build and review this project; a person decides what ships.
 
