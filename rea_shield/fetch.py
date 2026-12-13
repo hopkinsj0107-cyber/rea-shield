@@ -3,7 +3,8 @@
 Every redirect hop is checked and pinned: https only, DNS resolved once, any
 non-public answer refuses the whole fetch, and the checked IP is the one dialled.
 Private, loopback, link-local, CGNAT and IPv4-hidden-in-IPv6 ranges are refused.
-Body, redirect and time caps apply. Stdlib only. Ported from a personal tool, MIT.
+Body, redirect and time caps apply; the 30 s time cap is one deadline for the whole
+fetch, enforced at connect, TLS handshake and every read and write. Stdlib only. Ported from a personal tool, MIT.
 """
 import http.client
 import ipaddress
@@ -33,6 +34,8 @@ def _is_public_ip(a):
             embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
         if any(e and not _is_public_ip(str(e)) for e in embedded):
             return False
+        if ip.is_site_local:  # fec0::/10, deprecated but still not public
+            return False
     elif ip in CGNAT:
         return False
     return ip.is_global and not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast
@@ -57,10 +60,6 @@ def _resolve_public(url):
     return u.hostname, port, addrs[0]
 
 
-def _check_public_https(url):
-    _resolve_public(url)
-
-
 def _dial(addr, timeout):  # seam for tests
     return socket.create_connection(addr, timeout=timeout)
 
@@ -69,16 +68,56 @@ def _ssl_context():  # seam for tests
     return ssl.create_default_context()
 
 
+def _time_left(deadline):
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise socket.timeout("fetch deadline passed")
+    return left
+
+
+class _DeadlineSSLSocket(ssl.SSLSocket):
+    """Before every blocking read or write, the socket timeout is set to the time left.
+
+    A per-call timeout alone lets a server drip one byte at a time forever; this makes
+    the whole fetch share one deadline."""
+    _deadline = None
+
+    def _arm(self):
+        if self._deadline is not None:
+            self.settimeout(_time_left(self._deadline))
+
+    def recv(self, *a, **k):
+        self._arm()
+        return super().recv(*a, **k)
+
+    def recv_into(self, *a, **k):
+        self._arm()
+        return super().recv_into(*a, **k)
+
+    def send(self, *a, **k):
+        self._arm()
+        return super().send(*a, **k)
+
+
 class _PinnedHTTPS(http.client.HTTPSConnection):
     """Connects to the already-checked IP; SNI, Host header and cert check use the hostname."""
 
-    def __init__(self, host, port, ip, timeout):
-        super().__init__(host, port, timeout=timeout, context=_ssl_context())
+    def __init__(self, host, port, ip, deadline):
+        super().__init__(host, port, timeout=_time_left(deadline), context=_ssl_context())
         self._ip = ip
+        self._deadline = deadline
 
     def connect(self):
-        self.sock = self._context.wrap_socket(_dial((self._ip, self.port), self.timeout),
-                                              server_hostname=self.host)
+        raw = _dial((self._ip, self.port), _time_left(self._deadline))
+        try:
+            raw.settimeout(_time_left(self._deadline))  # bounds the whole TLS handshake
+            self._context.sslsocket_class = _DeadlineSSLSocket
+            sock = self._context.wrap_socket(raw, server_hostname=self.host)
+        except BaseException:
+            raw.close()
+            raise
+        sock._deadline = self._deadline
+        self.sock = sock
 
 
 def _decode(body, ctype):
@@ -95,13 +134,17 @@ def _decode(body, ctype):
 def fetch_html(url):
     """GET an https page with every hop checked and pinned. Returns (html, final_url)."""
     deadline = time.monotonic() + FETCH_SECONDS
+    try:
+        return _fetch(url, deadline)
+    except socket.timeout:
+        raise ValueError(f"timed out fetching {url} (limit {FETCH_SECONDS} s for the whole fetch)")
+
+
+def _fetch(url, deadline):
     for hop in range(MAX_REDIRECTS + 1):
         host, port, ip = _resolve_public(url)
         u = urllib.parse.urlparse(url)
-        left = deadline - time.monotonic()
-        if left <= 0:
-            raise ValueError(f"timed out fetching {url}")
-        conn = _PinnedHTTPS(host, port, ip, timeout=min(15, left))
+        conn = _PinnedHTTPS(host, port, ip, deadline)
         try:
             conn.request("GET", (u.path or "/") + (f"?{u.query}" if u.query else ""),
                          headers={"User-Agent": USER_AGENT, "Accept": "text/html,application/xhtml+xml"})
@@ -119,10 +162,7 @@ def fetch_html(url):
                 raise ValueError(f"page too large (over {MAX_BYTES // 2**20} MB): {url}")
             chunks, size = [], 0
             while True:
-                left = deadline - time.monotonic()
-                if left <= 0:
-                    raise ValueError(f"timed out fetching {url}")
-                c = r.read1(65536)  # returns per recv; each recv capped at 15 s by the socket timeout
+                c = r.read1(65536)  # each underlying recv gets only the time left
                 if not c:
                     break
                 size += len(c)
@@ -133,4 +173,3 @@ def fetch_html(url):
         finally:
             conn.close()
     raise ValueError(f"too many redirects (more than {MAX_REDIRECTS})")
-

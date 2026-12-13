@@ -1,8 +1,10 @@
 """Tests for rea_shield.fetch: a local TLS server stands in for the internet; DNS is faked."""
+import shutil
 import socket
 import ssl
 import subprocess
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -67,6 +69,16 @@ class _H(BaseHTTPRequestHandler):
             except OSError:
                 pass
             self.close_connection = True
+        elif p == "/drip-headers":  # status line, then one header line every 0.1 s for 6 s
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n")
+                for i in range(60):
+                    time.sleep(0.1)
+                    self.wfile.write(b"X-Drip-%d: a\r\n" % i)
+                self.wfile.write(b"Content-Length: 2\r\n\r\nok")
+            except OSError:
+                pass
+            self.close_connection = True
         elif p == "/pdf":
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
@@ -81,6 +93,8 @@ class _H(BaseHTTPRequestHandler):
 
 @pytest.fixture(scope="module")
 def tls_server(tmp_path_factory):
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl not installed: the local TLS test server needs it for a certificate")
     d = tmp_path_factory.mktemp("tls")
     key, crt = d / "k.pem", d / "c.pem"
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
@@ -194,9 +208,43 @@ def test_cert_is_verified_against_the_hostname(net):
         prepass.fetch_html("https://other.test/ok")  # cert only names public.test/private.test
 
 
+def test_header_drip_cannot_outlast_the_total_deadline(net, monkeypatch):
+    monkeypatch.setattr(prepass, "FETCH_SECONDS", 1.0)
+    t0 = time.monotonic()
+    with pytest.raises(ValueError, match="timed out"):
+        prepass.fetch_html("https://public.test/drip-headers")
+    assert time.monotonic() - t0 < 2.5
+
+
+def test_connect_and_handshake_get_only_the_time_left(net, monkeypatch):
+    monkeypatch.setattr(prepass, "FETCH_SECONDS", 1.0)
+    seen = []
+    hold = socket.socket()  # accepts TCP but never answers the TLS handshake
+    hold.bind(("127.0.0.1", 0))
+    hold.listen(1)
+
+    def slow_dial(addr, timeout):  # a connect that eats 0.6 s of the 1 s budget
+        seen.append(timeout)
+        time.sleep(0.6)
+        return socket.create_connection(hold.getsockname(), timeout=timeout)
+    monkeypatch.setattr(prepass, "_dial", slow_dial)
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(ValueError, match="timed out"):
+            prepass.fetch_html("https://public.test/ok")
+    finally:
+        hold.close()
+    assert seen and seen[0] <= 1.0
+    assert time.monotonic() - t0 < 1.8
+
+
+def test_dead_helper_removed():
+    assert not hasattr(prepass, "_check_public_https")
+
+
 @pytest.mark.parametrize("ip", ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.0.1", "100.64.0.1",
                                 "100.127.255.254", "169.254.169.254", "0.0.0.0", "224.0.0.1",
-                                "233.252.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1",
+                                "233.252.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1", "fec0::1", "feff::1",
                                 "ff02::1", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1"])
 def test_non_public_addresses(ip):
     assert not prepass._is_public_ip(ip)
