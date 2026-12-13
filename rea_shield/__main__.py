@@ -74,7 +74,7 @@ def main(argv=None):
     from .fetch import FetchError, fetch_html, source_label
     try:
         html, final = fetch_html(args.url)
-    except (ValueError, RuntimeError, OSError) as e:
+    except Exception as e:  # every failure is exit 1, never a traceback
         # Only FetchError text is fixed; any other message can quote the target (a header,
         # a host name in a certificate error), so print just the exception's type.
         why = str(e) if isinstance(e, FetchError) else type(e).__name__

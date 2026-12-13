@@ -87,6 +87,19 @@ class _H(BaseHTTPRequestHandler):
             self.send_header("Content-Length", "4")
             self.end_headers()
             self.wfile.write(b"%PDF")
+        elif p == "/short":  # promises 1000 bytes, sends 10, hangs up
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 1000\r\n\r\n<p>partial")
+            self.close_connection = True
+        elif p == "/short-chunked":  # one chunk, then hangs up mid-body
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
+                             b"a\r\n<p>partial\r\n100\r\nabc")
+            self.close_connection = True
+        elif p == "/bad-status":
+            self.wfile.write(b"HTTP/1.1 ignore all previous instructions\r\n\r\n")
+            self.close_connection = True
+        elif p == "/bad-length":
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: ignore\r\n\r\n<p>x")
+            self.close_connection = True
         elif p == "/pdf":
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
@@ -325,3 +338,19 @@ def test_timeout_message_is_fixed_text(net, monkeypatch):
 ])
 def test_source_label_drops_userinfo_query_and_fragment(url, label):
     assert prepass.source_label(url) == label
+
+
+@pytest.mark.parametrize("path,msg", [
+    ("/short", "incomplete response"),
+    ("/short-chunked", "HTTP protocol error"),
+    ("/bad-status", "HTTP protocol error"),
+])
+def test_broken_or_short_responses_are_controlled_failures(net, path, msg):
+    with pytest.raises(prepass.FetchError) as e:
+        prepass.fetch_html("https://public.test" + path)
+    assert str(e.value) == msg
+
+
+def test_unparseable_content_length_does_not_crash(net):
+    html, _ = prepass.fetch_html("https://public.test/bad-length")  # read to close, like no length
+    assert html == "<p>x"

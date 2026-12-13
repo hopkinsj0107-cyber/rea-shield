@@ -202,6 +202,8 @@ def fetch_html(url):
     deadline = time.monotonic() + FETCH_SECONDS
     try:
         return _fetch(url, deadline)
+    except http.client.HTTPException:  # bad status line, truncated chunk, too many headers
+        raise FetchError("HTTP protocol error")
     except socket.timeout:
         raise FetchError(f"timed out (limit {FETCH_SECONDS:g} s for the whole fetch)")
 
@@ -224,7 +226,8 @@ def _fetch(url, deadline):
             ctype = r.getheader("Content-Type") or ""
             if "text/html" not in ctype and "application/xhtml+xml" not in ctype:
                 raise FetchError("not an HTML page")
-            if int(r.getheader("Content-Length") or 0) > MAX_BYTES:
+            declared = r.length  # http.client's parse: None if chunked, absent or unparseable
+            if declared is not None and declared > MAX_BYTES:
                 raise FetchError(f"page too large (over {MAX_BYTES // 2**20} MB)")
             chunks, size = [], 0
             while True:
@@ -235,6 +238,8 @@ def _fetch(url, deadline):
                 if size > MAX_BYTES:
                     raise FetchError(f"page too large (over {MAX_BYTES // 2**20} MB)")
                 chunks.append(c)
+            if declared is not None and size != declared:  # server hung up early
+                raise FetchError("incomplete response")
             return _decode(b"".join(chunks), ctype), url
         finally:
             conn.close()
