@@ -318,3 +318,8 @@ def test_fence_marker_look_alikes_are_flagged(text):
 
 def test_untrusted_word_alone_is_not_a_fence_marker():
     assert fence("untrusted input from untrusted-sources").flags == []
+
+
+def test_invalid_bytes_under_the_limit_are_not_reported_as_truncated():
+    r = fence(b"\xff" * 150, max_bytes=200, total_bytes=150)  # 150 U+FFFD re-encode to 450 bytes
+    assert r.cleaned == "\ufffd" * 150 and not any(f.startswith("truncated") for f in r.flags)

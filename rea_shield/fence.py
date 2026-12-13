@@ -10,6 +10,7 @@ phrase an injection that no pattern list catches. The fence tells the agent what
 text is; the SKILL.md rules tell it what to do with that.
 Stdlib only.
 """
+import codecs
 import re
 import secrets
 import unicodedata
@@ -141,15 +142,17 @@ def fence(text, source="target", max_bytes=200_000, total_bytes=None):
     Bytes are decoded as UTF-8 with invalid sequences replaced (U+FFFD). `total_bytes` is the
     size of the whole input when the caller has passed only its head (the CLI reads stdin with
     a cap); it decides the truncation flag. fence() itself holds whatever text it is given."""
+    # Sizes and the cut are counted in the input's own bytes: raw bytes stay raw until after
+    # the cut, so replacement characters (3 bytes each) cannot inflate the count.
     if isinstance(text, (bytes, bytearray)):
-        text = bytes(text).decode("utf-8", "replace")
-    elif not isinstance(text, str):
-        text = str(text)
-    raw = text.encode("utf-8", "replace")
+        raw = bytes(text)
+    else:
+        raw = (text if isinstance(text, str) else str(text)).encode("utf-8", "replace")
     size = max(len(raw), total_bytes or 0)
     truncated = size > max_bytes
     if truncated:  # cut on a byte budget, dropping any character split by the cut
-        text = raw[:max_bytes].decode("utf-8", "ignore")
+        raw = raw[:max_bytes]
+    text = codecs.getincrementaldecoder("utf-8")("replace").decode(raw, final=not truncated)
     cleaned, counts = strip_hidden(text)
     flags = [f"hidden:{k}:{n}" for k, n in sorted(counts.items())]
     # Hidden characters can split a phrase, so match on the cleaned text; NFKC folds

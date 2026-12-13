@@ -102,8 +102,9 @@ the `set_*` and annotation writes. See [profiles/lean.md](profiles/lean.md).
 - `fetch` checks the addresses the system resolver returns. On an IPv6-only network whose DNS64
   uses its own NAT64 prefix (not 64:ff9b::/96), a private IPv4 address can come back looking like
   a public IPv6 one; rea-shield cannot see through that.
-- The `--max-kb` cap bounds what `fence` reads from stdin. `fetch` reads at most 5 MB of a page
-  before fencing the first `--max-kb` of it.
+- The `--max-kb` cap bounds the memory `fence` uses, not how much it reads: it keeps the first
+  `--max-kb` of stdin and reads the rest only to count it, so it finishes when the input closes.
+  `fetch` reads at most 5 MB of a page before fencing the first `--max-kb` of it.
 - The lean scopes are a starting guess from the family names, not tested against real workflows.
 - Token numbers are estimates (bytes / 4), not a real tokenizer count.
 

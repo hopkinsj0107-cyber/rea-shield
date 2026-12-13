@@ -141,3 +141,12 @@ def test_cli_fence_cut_inside_a_character_drops_only_that_character(monkeypatch,
     assert main(["fence", "--max-kb", "1"]) == 0
     out = capsys.readouterr().out
     assert "a" + "\u00e9" * 511 + "\n" in out and "showing first 1024 of 2049 bytes" in out
+
+
+def test_cli_fence_truncation_notice_counts_raw_input_bytes(monkeypatch, capsys):
+    import io
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"\xff" * 1500)))
+    assert main(["fence", "--max-kb", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "flag: truncated:showing first 1024 of 1500 bytes" in out
+    assert out.count("\ufffd") == 1024
