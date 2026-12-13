@@ -12,6 +12,7 @@ ratio, not the absolute number, as the result. Nothing here touches the network.
 Exit codes: 0 ok, 1 rea missing, failed, timed out or returned an error, 2 usage.
 """
 import argparse
+import collections
 import json
 import os
 import queue
@@ -28,6 +29,14 @@ SCOPES = {
 }
 
 
+MAX_LINE = 16 * 2**20    # one stdout line; REA 7.1.0's whole tool list is about 0.5 MB
+MAX_TOTAL = 32 * 2**20   # all stdout lines together, log lines included
+MAX_PAGES = 1000         # tools/list pages
+MAX_CURSOR = 4096        # characters in one nextCursor
+STDERR_TAIL = 20         # stderr lines kept for --stderr; older ones are dropped
+_TOO_LONG = object()     # stdout pump: a line went over MAX_LINE
+
+
 class MeasureError(Exception):
     pass
 
@@ -37,44 +46,74 @@ def _clean(s, limit=300):
     return ascii(str(s))[1:-1][:limit]
 
 
-def _pump(stream, sink):
-    for line in stream:
-        sink(line)
-    sink(None)
+def _pump(stream, sink, limit, strict=True):
+    """Lines from `stream` to `sink`, each at most `limit` characters, then None for the end.
+    strict: a longer line sends _TOO_LONG and stops; otherwise it arrives in pieces.
+    The end is always sent, even if the read fails, so the reader never waits for nothing."""
+    try:
+        while True:
+            line = stream.readline(limit + 1 if strict else limit)
+            if not line:
+                break
+            if strict and len(line) > limit:
+                sink(_TOO_LONG)
+                break
+            sink(line)
+    except Exception:  # a pipe closed by kill(); the caller reports the exit, not this
+        pass
+    finally:
+        sink(None)
 
 
-def tools_list(rea, families, timeout=60.0):
-    """Every tool `rea mcp` advertises with REA_MCP_TOOL_FAMILIES=families (None = unset)."""
+def _write_all(stream, outbox):
+    """Requests from `outbox` to the child's stdin. In its own thread, so a child that stops
+    reading cannot block the caller past its deadline."""
+    try:
+        while True:
+            msg = outbox.get()
+            if msg is None:
+                break
+            stream.write(msg)
+            stream.flush()
+    except Exception:  # the process died; the reply wait reports why
+        pass
+
+
+def tools_list(rea, families, timeout=60.0, show_stderr=False):
+    """Every tool `rea mcp` advertises with REA_MCP_TOOL_FAMILIES=families (None = unset).
+    Errors carry rea's stderr (escaped, last few lines) only with show_stderr: it is the
+    child's free text and can hold anything, a token included."""
     env = dict(os.environ)
     env.pop("REA_MCP_TOOL_FAMILIES", None)
     if families:
         env["REA_MCP_TOOL_FAMILIES"] = families
-    try:
+    try:  # MCP stdio is UTF-8 whatever the locale says; bad bytes become U+FFFD, never a crash
         p = subprocess.Popen([rea, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, env=env)
+                             stderr=subprocess.PIPE, encoding="utf-8", errors="replace", env=env)
     except FileNotFoundError:
         raise MeasureError(f"'{rea}' not found: install REA (morluto/rea) or pass its path with --rea")
     except PermissionError:
         raise MeasureError(f"'{rea}' is not executable")
-    lines, err = queue.Queue(), []
-    threading.Thread(target=_pump, args=(p.stdout, lines.put), daemon=True).start()
-    threading.Thread(target=_pump, args=(p.stderr, lambda l: l is not None and err.append(l)),
+    lines, err, outbox = queue.Queue(maxsize=4), collections.deque(maxlen=STDERR_TAIL), queue.Queue()
+    threading.Thread(target=_pump, args=(p.stdout, lines.put, MAX_LINE), daemon=True).start()
+    threading.Thread(target=_pump, args=(p.stderr, lambda l: l is not None and err.append(l), 4096, False),
                      daemon=True).start()
+    writer = threading.Thread(target=_write_all, args=(p.stdin, outbox), daemon=True)
+    writer.start()
     deadline = time.monotonic() + timeout
     scope = families or "(all)"
+    read = [0]  # stdout characters taken so far
 
     def fail(why):
         p.kill()
         p.wait()
-        tail = "\n".join(_clean(line.rstrip("\r\n")) for line in err[-20:]).strip()
+        if not show_stderr:
+            return MeasureError(f"rea mcp ({scope}) {why} (--stderr shows rea's error output)")
+        tail = "\n".join(_clean(line.rstrip("\r\n")) for line in list(err)).strip()
         return MeasureError(f"rea mcp ({scope}) {why}" + (f"\nrea stderr:\n{tail}" if tail else ""))
 
     def send(msg):
-        try:
-            p.stdin.write(json.dumps(msg) + "\n")
-            p.stdin.flush()
-        except (BrokenPipeError, OSError):
-            pass  # the process died; the read below reports why
+        outbox.put(json.dumps(msg) + "\n")
 
     def reply(want_id):
         while True:
@@ -85,6 +124,8 @@ def tools_list(rea, families, timeout=60.0):
                 line = lines.get(timeout=left)
             except queue.Empty:
                 raise fail(f"timed out after {timeout:g} s")
+            if line is _TOO_LONG:
+                raise fail(f"sent a line over {MAX_LINE} bytes")
             if line is None:  # stdout closed; the process may still be running
                 try:
                     p.wait(timeout=max(deadline - time.monotonic(), 0))
@@ -92,10 +133,13 @@ def tools_list(rea, families, timeout=60.0):
                     raise fail(f"closed its output without answering and timed out after {timeout:g} s")
                 time.sleep(0.05)  # let the stderr pump finish
                 raise fail(f"exited with exit code {p.returncode} before answering")
+            read[0] += len(line)
+            if read[0] > MAX_TOTAL:
+                raise fail(f"sent more than {MAX_TOTAL} bytes")
             try:
                 r = json.loads(line)
-            except ValueError:
-                continue  # not JSON-RPC (a log line on stdout); skip it
+            except (ValueError, RecursionError):
+                continue  # not JSON-RPC (a log line on stdout, or absurdly nested); skip it
             if not isinstance(r, dict) or type(r.get("id")) is not int or r["id"] != want_id:
                 continue  # valid JSON but not a JSON-RPC object, or another request's reply
             if r.get("jsonrpc") != "2.0":
@@ -114,7 +158,7 @@ def tools_list(rea, families, timeout=60.0):
             "clientInfo": {"name": "rea-shield-measure", "version": "0"}}})
         reply(1)
         send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-        tools, cursor, req = [], None, 2
+        tools, cursor, req, seen = [], None, 2, set()
         while True:
             msg = {"jsonrpc": "2.0", "id": req, "method": "tools/list"}
             if cursor:
@@ -132,11 +176,24 @@ def tools_list(rea, families, timeout=60.0):
                 return tools
             if not isinstance(cursor, str) or not cursor:
                 raise fail("sent a malformed nextCursor (not a non-empty string)")
+            if len(cursor) > MAX_CURSOR:
+                raise fail(f"sent a malformed nextCursor (over {MAX_CURSOR} characters)")
+            if cursor in seen:
+                raise fail("sent a nextCursor it already sent (the list would never end)")
+            if req - 1 >= MAX_PAGES:
+                raise fail(f"sent more than {MAX_PAGES} pages")
+            seen.add(cursor)
             req += 1
     finally:
+        outbox.put(None)
         if p.poll() is None:
             p.kill()
             p.wait()
+        writer.join(timeout=5)  # a dead child fails its blocked write, so this is quick
+        try:
+            p.stdin.close()  # now, not at garbage collection, where a broken pipe is a warning
+        except (OSError, ValueError):
+            pass
 
 
 def _row(name, fam, tools):
@@ -152,15 +209,17 @@ def main(argv=None):
     ap.add_argument("--names", metavar="SCOPE", choices=sorted(SCOPES),
                     help="print the tool names in a named scope, one per line")
     ap.add_argument("--timeout", type=float, default=60.0, help="seconds per scope (default 60)")
+    ap.add_argument("--stderr", action="store_true",
+                    help="on failure, show the last lines of rea's stderr (escaped); may hold secrets")
     a = ap.parse_args(argv)
     rea = a.rea or a.rea_pos or "rea"
     try:
         if a.names:
-            for t in tools_list(rea, SCOPES[a.names], a.timeout):
+            for t in tools_list(rea, SCOPES[a.names], a.timeout, a.stderr):
                 print(_clean(t["name"]))
             return 0
         scopes = {"custom": a.families} if a.families else SCOPES
-        rows = [_row(n, f, tools_list(rea, f, a.timeout)) for n, f in scopes.items()]
+        rows = [_row(n, f, tools_list(rea, f, a.timeout, a.stderr)) for n, f in scopes.items()]
     except MeasureError as e:
         print(f"measure_tools: {e}", file=sys.stderr)
         return 1

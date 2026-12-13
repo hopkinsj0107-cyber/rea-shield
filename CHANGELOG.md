@@ -28,4 +28,7 @@ First public release.
 - `profiles/lean.md` and `tools/measure_tools.py`: REA's tool list cut from 285 tools to 67
   with `REA_MCP_TOOL_FAMILIES=direct,session` (measured on REA 7.1.0).
   `measure_tools.py` checks JSON-RPC ids, version and `nextCursor`, and escapes any text from
-  `rea mcp` before logging it.
+  `rea mcp` before logging it. It reads the child as UTF-8 with replacement, caps line size,
+  total output, pages and cursor length, refuses a repeated cursor, writes from its own thread
+  so a child that stops reading cannot block it past the deadline, and shows the child stderr
+  (last 20 lines, escaped) only with `--stderr`.

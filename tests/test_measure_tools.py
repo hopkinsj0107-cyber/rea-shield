@@ -33,6 +33,33 @@ FAKE = textwrap.dedent('''
         if mode == "non-object-lines":  # valid JSON that is not a JSON-RPC object
             print("[1, 2]", flush=True)
             print("null", flush=True)
+        if mode == "bad-bytes":  # invalid UTF-8 on stdout before every reply
+            sys.stdout.flush()
+            sys.stdout.buffer.write(b"\\xff\\xfe not utf-8\\n")
+            sys.stdout.buffer.flush()
+        if mode == "deep-json":  # nesting deep enough to raise RecursionError in json.loads
+            print("[" * 200000 + "]" * 200000, flush=True)
+        if mode == "long-line":
+            print("x" * 5000, flush=True)
+        if mode == "log-flood":
+            for _ in range(100):
+                print("log " * 50, flush=True)
+        if mode == "stderr-flood":
+            for i in range(1000):
+                sys.stderr.write("line%d\\n" % i)
+            sys.stderr.flush()
+            sys.exit(3)
+        if m["method"] == "tools/list" and mode in ("repeat-cursor", "long-cursor"):
+            cur = "same" if mode == "repeat-cursor" else "x" * 5000
+            print(json.dumps({"jsonrpc": "2.0", "id": m["id"],
+                              "result": {"tools": [{"name": "a"}], "nextCursor": cur}}), flush=True)
+            continue
+        if m["method"] == "tools/list" and mode == "stop-reading":  # pages forever, reads nothing
+            i = m["id"]
+            while True:
+                print(json.dumps({"jsonrpc": "2.0", "id": i, "result": {
+                    "tools": [{"name": "t%d" % i}], "nextCursor": "%d" % i + "x" * 4000}}), flush=True)
+                i += 1
         if m["method"] == "tools/list" and mode in ("no-result", "no-tools", "bad-tools",
                                                     "string-error", "number-name", "hostile-error",
                                                     "zero-cursor", "list-cursor", "no-version",
@@ -92,7 +119,7 @@ def test_table_for_all_scopes(rea, capsys):
 
 
 def test_bad_family_id_fails_loudly_not_zero_tools(rea, capsys):
-    assert mt.main(["--rea", rea, "--families", "direct,nonsense"]) == 1
+    assert mt.main(["--rea", rea, "--families", "direct,nonsense", "--stderr"]) == 1
     cap = capsys.readouterr()
     assert "REA configuration is invalid" in cap.err and "exit code 1" in cap.err
     assert "\t0\t" not in cap.out
@@ -161,7 +188,7 @@ def test_child_error_text_is_escaped_before_it_reaches_the_log(rea, monkeypatch,
 
 def test_child_stderr_tail_is_escaped(rea, monkeypatch, capsys):
     monkeypatch.setenv("FAKE_MODE", "hostile-stderr")
-    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    assert mt.main(["--rea", rea, "--families", "direct", "--stderr"]) == 1
     err = capsys.readouterr().err
     assert "\x1b" not in err and "\u200b" not in err and "\\x1b[2Jcleared \\u200bhidden" in err
 
@@ -177,3 +204,60 @@ def test_a_boolean_id_is_not_taken_as_the_reply(rea, monkeypatch, capsys):
     monkeypatch.setenv("FAKE_MODE", "bool-id")
     assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "1"]) == 1
     assert "timed out" in capsys.readouterr().err
+
+
+def test_child_stderr_is_left_out_unless_asked_for(rea, capsys):
+    assert mt.main(["--rea", rea, "--families", "direct,nonsense"]) == 1
+    err = capsys.readouterr().err
+    assert "exit code 1" in err and "--stderr shows" in err
+    assert "REA configuration is invalid" not in err
+
+
+def test_stderr_tail_keeps_only_the_last_lines(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "stderr-flood")
+    assert mt.main(["--rea", rea, "--families", "direct", "--stderr"]) == 1
+    tail = capsys.readouterr().err.split("rea stderr:\n", 1)[1].splitlines()
+    assert tail == ["line%d" % i for i in range(1000 - mt.STDERR_TAIL, 1000)]
+
+
+def test_invalid_utf8_on_stdout_is_skipped_not_a_hang(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "bad-bytes")
+    assert mt.main(["--rea", rea, "--names", "lean", "--timeout", "10"]) == 0
+    assert capsys.readouterr().out == "alpha\nbeta\ngamma\n"
+
+
+def test_absurdly_nested_json_is_skipped_not_a_traceback(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "deep-json")
+    assert mt.main(["--rea", rea, "--names", "lean", "--timeout", "20"]) == 0
+    assert capsys.readouterr().out == "alpha\nbeta\ngamma\n"
+
+
+def test_an_overlong_stdout_line_is_an_error(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "long-line")
+    monkeypatch.setattr(mt, "MAX_LINE", 1000)
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "10"]) == 1
+    assert "sent a line over 1000 bytes" in capsys.readouterr().err
+
+
+def test_stdout_total_is_capped_log_lines_included(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "log-flood")
+    monkeypatch.setattr(mt, "MAX_TOTAL", 10000)
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "10"]) == 1
+    assert "sent more than 10000 bytes" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode,msg", [("repeat-cursor", "already sent"), ("long-cursor", "over 4096")])
+def test_repeated_or_huge_cursor_is_an_error(rea, monkeypatch, capsys, mode, msg):
+    monkeypatch.setenv("FAKE_MODE", mode)
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "10"]) == 1
+    assert msg in capsys.readouterr().err
+
+
+def test_a_child_that_stops_reading_cannot_block_past_the_page_cap(rea, monkeypatch, capsys):
+    import time
+    monkeypatch.setenv("FAKE_MODE", "stop-reading")
+    monkeypatch.setattr(mt, "MAX_PAGES", 50)  # 50 requests of ~4 KB: more than a pipe buffer holds
+    t0 = time.monotonic()
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "20"]) == 1
+    assert time.monotonic() - t0 < 15
+    assert "more than 50 pages" in capsys.readouterr().err
