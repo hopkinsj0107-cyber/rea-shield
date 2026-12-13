@@ -70,7 +70,7 @@ FAKE = textwrap.dedent('''
         if m["method"] == "tools/list" and mode in ("no-result", "no-tools", "bad-tools",
                                                     "string-error", "number-name", "hostile-error",
                                                     "zero-cursor", "list-cursor", "no-version",
-                                                    "bool-id"):
+                                                    "bool-id", "huge-code", "data-error"):
             reply = {"no-result": {}, "no-tools": {"result": {}},
                      "bad-tools": {"result": {"tools": "alpha"}},
                      "string-error": {"error": "plain string error"},
@@ -79,6 +79,8 @@ FAKE = textwrap.dedent('''
                      "list-cursor": {"result": {"tools": [{"name": "a"}], "nextCursor": []}},
                      "no-version": {"jsonrpc": "1.0", "result": {"tools": []}},
                      "bool-id": {"id": True, "result": {"tools": []}},
+                     "huge-code": {"error": {"code": int("9" * 1000), "message": "m"}},
+                     "data-error": {"error": {"code": 1, "data": "SECRET-DATA"}},
                      "number-name": {"result": {"tools": [{"name": 5}]}}}[mode]
             print(json.dumps({"jsonrpc": "2.0", "id": m["id"], **reply}), flush=True)
             continue
@@ -308,3 +310,31 @@ def test_cleanup_does_not_wait_for_a_grandchild_holding_stdin(rea, monkeypatch, 
     assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "0.5"]) == 1
     assert time.monotonic() - t0 < 4
     capsys.readouterr()
+
+
+def test_huge_error_code_is_not_printed(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "huge-code")
+    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    err = capsys.readouterr().err
+    assert "(code ?)" in err and "999" not in err
+
+
+def test_error_without_message_never_prints_error_object(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "data-error")
+    assert mt.main(["--rea", rea, "--families", "direct", "--stderr"]) == 1
+    assert "SECRET-DATA" not in capsys.readouterr().err
+
+
+def test_line_cap_counts_raw_bytes_including_crlf():
+    import io
+    got = []
+    mt._pump(io.BytesIO(b"x" * 100 + b"\r\n"), got.append, 101)  # 102 raw bytes
+    assert got[0] is mt._TOO_LONG
+    got = []
+    mt._pump(io.BytesIO(b"x" * 99 + b"\r\n"), got.append, 101)   # 101 raw bytes
+    assert got[0] == (101, "x" * 99 + "\r\n")
+
+
+def test_huge_finite_timeout_is_capped_not_overflowing(rea, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "error")
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "1e100"]) == 1

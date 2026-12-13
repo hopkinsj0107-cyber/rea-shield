@@ -35,3 +35,11 @@ def test_a_path_given_twice_counts_once(monkeypatch, tmp_path, capsys):
     (tmp_path / "link").symlink_to("/bin/login-ish")
     assert fa.main(["/bin/login-ish", "/bin/login-ish", str(tmp_path / "link")]) == 0
     assert "binaries=1 " in capsys.readouterr().out
+
+
+def test_a_failed_read_does_not_hide_a_later_spelling(monkeypatch, capsys):
+    # same realpath, but the first spelling fails to read: the second must still count
+    calls = iter([None, FAKE["/bin/login-ish"]])
+    monkeypatch.setattr(fa, "strings_of", lambda path, min_len=6: next(calls))
+    assert fa.main(["/bin/login-ish", "/bin/login-ish"]) == 0
+    assert "binaries=1 " in capsys.readouterr().out

@@ -52,13 +52,14 @@ def _pump(stream, sink, limit, strict=True):
     The end is always sent, even if the read fails, so the reader never waits for nothing."""
     try:
         while True:
-            line = stream.readline(limit + 1 if strict else limit)
-            if not line:
+            raw = stream.readline(limit + 1 if strict else limit)
+            if not raw:
                 break
-            if strict and len(line.encode("utf-8", "replace")) > limit:  # bytes, not characters
+            if strict and len(raw) > limit:  # raw bytes as rea sent them, CRLF and bad bytes included
                 sink(_TOO_LONG)
                 break
-            sink(line)
+            text = raw.decode("utf-8", "replace")  # MCP stdio is UTF-8; bad bytes become U+FFFD
+            sink((len(raw), text) if strict else text)
     except Exception:  # a pipe closed by kill(); the caller reports the exit, not this
         pass
     finally:
@@ -73,7 +74,7 @@ def _write_all(stream, outbox):
             msg = outbox.get()
             if msg is None:
                 break
-            stream.write(msg)
+            stream.write(msg.encode("utf-8"))
             stream.flush()
     except Exception:  # the process died; the reply wait reports why
         pass
@@ -87,9 +88,9 @@ def tools_list(rea, families, timeout=60.0, show_stderr=False):
     env.pop("REA_MCP_TOOL_FAMILIES", None)
     if families:
         env["REA_MCP_TOOL_FAMILIES"] = families
-    try:  # MCP stdio is UTF-8 whatever the locale says; bad bytes become U+FFFD, never a crash
+    try:  # binary pipes: limits count raw bytes; the pumps decode UTF-8 with U+FFFD for bad bytes
         p = subprocess.Popen([rea, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, encoding="utf-8", errors="replace", env=env)
+                             stderr=subprocess.PIPE, env=env)
     except FileNotFoundError:
         raise MeasureError(f"'{rea}' not found: install REA (morluto/rea) or pass its path with --rea")
     except PermissionError:
@@ -124,19 +125,20 @@ def tools_list(rea, families, timeout=60.0, show_stderr=False):
             if left <= 0:
                 raise fail(f"timed out after {timeout:g} s")
             try:
-                line = lines.get(timeout=left)
+                item = lines.get(timeout=min(left, threading.TIMEOUT_MAX))
             except queue.Empty:
                 raise fail(f"timed out after {timeout:g} s")
-            if line is _TOO_LONG:
+            if item is _TOO_LONG:
                 raise fail(f"sent a line over {MAX_LINE} bytes")
-            if line is None:  # stdout closed; the process may still be running
+            if item is None:  # stdout closed; the process may still be running
                 try:
                     p.wait(timeout=max(deadline - time.monotonic(), 0))
                 except subprocess.TimeoutExpired:
                     raise fail(f"closed its output without answering and timed out after {timeout:g} s")
                 time.sleep(0.05)  # let the stderr pump finish
                 raise fail(f"exited with exit code {p.returncode} before answering")
-            read[0] += len(line.encode("utf-8", "replace"))
+            n, line = item
+            read[0] += n
             if read[0] > MAX_TOTAL:
                 raise fail(f"sent more than {MAX_TOTAL} bytes")
             try:
@@ -150,8 +152,9 @@ def tools_list(rea, families, timeout=60.0, show_stderr=False):
             if "error" in r:
                 e = r["error"]
                 code = e.get("code") if isinstance(e, dict) else None
-                code = code if type(code) is int else "?"
-                msg = e.get("message", e) if isinstance(e, dict) else e
+                code = code if type(code) is int and -2**31 <= code < 2**31 else "?"  # JSON-RPC codes fit int32
+                msg = e.get("message") if isinstance(e, dict) else e  # a bare string error is its message
+                msg = msg if isinstance(msg, str) else "(no message string)"
                 raise fail(f"returned an error (code {code})", msg)
             if not isinstance(r.get("result"), dict):
                 raise fail("sent a malformed reply (no result object)")

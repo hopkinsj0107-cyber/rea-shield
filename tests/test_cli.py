@@ -154,3 +154,13 @@ def test_version_exits_one_when_it_cannot_be_written(monkeypatch, capsys):
     assert main(["--version"]) == 1
     monkeypatch.setattr("sys.stdout", None)
     assert main(["--version"]) == 1
+
+
+def test_closed_stdout_stream_object_exits_1(monkeypatch, capsys):
+    import io
+    from rea_shield import __main__ as m
+    closed = io.TextIOWrapper(io.BytesIO()); closed.close()
+    monkeypatch.setattr(sys, "stdout", closed)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(b"hello")))
+    assert m.main(["fence"]) == 1
+    assert m.main(["--version"]) == 1

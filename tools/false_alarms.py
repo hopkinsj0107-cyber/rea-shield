@@ -46,10 +46,10 @@ def scan(paths, min_len=6):
         real = os.path.realpath(path)
         if real in seen:  # the same file twice would count in the rate's denominator twice
             continue
-        seen.add(real)
         out = strings_of(path, min_len)
         if out is None:
-            continue
+            continue  # not marked seen: another spelling of the same file may still read
+        seen.add(real)
         read += 1
         size += len(out)
         inj = [f for f in fence(out, max_bytes=MAX_BYTES).flags if f.startswith("injection:")]

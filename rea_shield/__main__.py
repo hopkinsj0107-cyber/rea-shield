@@ -87,7 +87,7 @@ def _emit_or_fail(r):
     Then only a count goes to stderr, never target text."""
     try:
         _emit(r)
-    except OSError as e:
+    except (OSError, ValueError) as e:  # ValueError: a closed stdout stream object
         return _write_failed(e)
     n = len(r.flags)
     _say(f"rea-shield: {n} flag{'' if n == 1 else 's'}")
@@ -135,7 +135,7 @@ def main(argv=None):
         args = _parser().parse_args(argv)
     except SystemExit as e:  # argparse: 0 for --help/--version, 2 for usage errors
         return e.code if isinstance(e.code, int) else 2
-    except OSError as e:  # --version could not be written
+    except (OSError, ValueError) as e:  # --version could not be written (ValueError: closed stream)
         return _write_failed(e)
     head, total = _read_stdin(args.max_kb * 1024)
     return _emit_or_fail(fence(head, source=args.source, max_bytes=args.max_kb * 1024,
