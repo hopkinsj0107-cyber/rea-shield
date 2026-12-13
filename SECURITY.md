@@ -24,4 +24,5 @@ possible, and fixes credit the reporter unless you ask otherwise.
 
 ## Supported versions
 
-Only the latest release gets fixes.
+Only the latest release gets fixes. Release tags (such as `v0.1.0`, which the install commands
+pin) are protected and never moved: a tag always names the commit it was first published on.
