@@ -107,10 +107,12 @@ binaries with `find /usr/bin -type f | python tools/false_alarms.py`.
 
 ## Limits
 
-- rea-shield is a command the agent chooses to run, not a filter in front of the model. Output
-  from REA or any other tool reaches the model before it can be fenced, so the model under attack
-  is the one deciding to fence. The skill rules apply to unfenced text too. A client hook that
-  fences every tool result would close this gap; that is outside this project.
+- rea-shield is a command the agent chooses to run, not a filter in front of the model. Raw tool
+  results the client hands straight to the model (REA's MCP replies, for example) reach it before
+  they can be fenced, so the model under attack is the one deciding to fence. Shell output can be
+  piped through `rea-shield fence` before the model reads it. The skill rules apply to unfenced
+  text too. A client hook that fenced every tool result automatically, before the model saw it,
+  would close this gap; that is outside this project.
 - The injection patterns are a tripwire, not a guarantee. A new phrasing will get past them; no
   flags does not mean safe. Our design bet is that the fence label and the skill rules matter
   more than the patterns; that is untested, and no attack success rate has been measured.
