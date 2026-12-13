@@ -149,5 +149,5 @@ def fence(text, source="target", max_bytes=200_000):
     closer = f"</{tag}>"
     while closer in inner:  # loop: removing one copy must not assemble another
         inner = inner.replace(closer, "")
-    wrapped = header + note + inner + f"\n{closer}"
+    wrapped = header + note + inner + ("" if inner.endswith("\n") else "\n") + closer
     return Result(text=wrapped, cleaned=cleaned, flags=flags)

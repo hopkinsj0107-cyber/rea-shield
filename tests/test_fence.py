@@ -237,3 +237,8 @@ def test_false_verdict_requests_flagged(text):
 def test_source_label_drops_newlines_and_controls():
     r = fence("x", source="a\nb\rc\td\x00e\u2028f")
     assert r.text.split("\n", 1)[0].startswith('<untrusted-') and 'source="abcdef"' in r.text.split("\n", 1)[0]
+
+
+def test_no_blank_line_added_when_text_already_ends_with_newline():
+    assert "]\nhi\n</untrusted-" in fence("hi\n").text
+    assert "]\nhi\n</untrusted-" in fence("hi").text
