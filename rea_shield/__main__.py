@@ -14,9 +14,31 @@ from .fence import fence
 DEFAULT_MAX_KB = 200
 
 
-def _read_stdin():
-    """Raw bytes: a target's invalid UTF-8 must not crash the fence (fence() decodes with replace)."""
-    return getattr(sys.stdin, "buffer", sys.stdin).read()
+_CHUNK = 65536
+
+
+def _read_stdin(limit):
+    """(head, total): at most `limit` + 3 raw bytes (so a UTF-8 character cut at the limit
+    still decodes whole), and the input's full size. The rest is read in pieces, counted
+    and dropped, so memory stays bounded whatever arrives. Raw bytes because a target's
+    invalid UTF-8 must not crash the fence (fence() decodes with replace)."""
+    src = getattr(sys.stdin, "buffer", sys.stdin)
+
+    def piece(n):
+        c = src.read(n)
+        return c.encode("utf-8", "replace") if isinstance(c, str) else c
+    head = bytearray()
+    while len(head) < limit + 3:
+        c = piece(min(_CHUNK, limit + 3 - len(head)))
+        if not c:
+            return bytes(head), len(head)
+        head += c
+    total = len(head)
+    while True:
+        c = piece(_CHUNK)
+        if not c:
+            return bytes(head), total
+        total += len(c)
 
 
 def _emit(r):
@@ -69,7 +91,8 @@ def main(argv=None):
     except SystemExit as e:  # argparse: 0 for --help/--version, 2 for usage errors
         return e.code if isinstance(e.code, int) else 2
     if args.command == "fence":
-        _emit(fence(_read_stdin(), source=args.source, max_bytes=args.max_kb * 1024))
+        head, total = _read_stdin(args.max_kb * 1024)
+        _emit(fence(head, source=args.source, max_bytes=args.max_kb * 1024, total_bytes=total))
         return 0
     from .fetch import FetchError, fetch_html, source_label
     try:

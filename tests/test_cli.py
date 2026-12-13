@@ -108,3 +108,36 @@ def test_cli_every_fetch_failure_exits_one_without_a_traceback(monkeypatch, caps
     monkeypatch.setattr("rea_shield.fetch.fetch_html", boom)
     assert main(["fetch", "https://a.example/"]) == 1
     assert capsys.readouterr().err == f"rea-shield: fetch refused or failed: {type(exc).__name__}\n"
+
+
+class _HugeStdin:
+    """50 MB of input served lazily; records every read size so the test can see buffering."""
+    def __init__(self, size=50 * 2**20):
+        self.left, self.reads = size, []
+        self.buffer = self
+
+    def read(self, n=-1):
+        self.reads.append(n)
+        if n is None or n < 0:
+            n = self.left
+        n = min(n, self.left)
+        self.left -= n
+        return b"z" * n
+
+
+def test_cli_fence_reads_stdin_in_bounded_pieces(monkeypatch, capsys):
+    stdin = _HugeStdin()
+    monkeypatch.setattr("sys.stdin", stdin)
+    assert main(["fence", "--max-kb", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "flag: truncated:showing first 2048 of 52428800 bytes" in out
+    assert out.count("z") == 2048
+    assert all(n is not None and 0 < n <= 65536 for n in stdin.reads)
+
+
+def test_cli_fence_cut_inside_a_character_drops_only_that_character(monkeypatch, capsys):
+    import io
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"a" + "\u00e9".encode() * 1024)))
+    assert main(["fence", "--max-kb", "1"]) == 0
+    out = capsys.readouterr().out
+    assert "a" + "\u00e9" * 511 + "\n" in out and "showing first 1024 of 2049 bytes" in out

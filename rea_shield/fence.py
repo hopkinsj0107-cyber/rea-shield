@@ -130,16 +130,19 @@ def find_injection(text):
     return found
 
 
-def fence(text, source="target", max_bytes=200_000):
+def fence(text, source="target", max_bytes=200_000, total_bytes=None):
     """Clean and wrap text from a target. `source` is a short label such as "strings" or "page".
 
-    Bytes are decoded as UTF-8 with invalid sequences replaced (U+FFFD)."""
+    Bytes are decoded as UTF-8 with invalid sequences replaced (U+FFFD). `total_bytes` is the
+    size of the whole input when the caller has passed only its head (the CLI reads stdin with
+    a cap); it decides the truncation flag. fence() itself holds whatever text it is given."""
     if isinstance(text, (bytes, bytearray)):
         text = bytes(text).decode("utf-8", "replace")
     elif not isinstance(text, str):
         text = str(text)
     raw = text.encode("utf-8", "replace")
-    truncated = len(raw) > max_bytes
+    size = max(len(raw), total_bytes or 0)
+    truncated = size > max_bytes
     if truncated:  # cut on a byte budget, dropping any character split by the cut
         text = raw[:max_bytes].decode("utf-8", "ignore")
     cleaned, counts = strip_hidden(text)
@@ -148,7 +151,7 @@ def fence(text, source="target", max_bytes=200_000):
     # fullwidth and other compatibility forms ("\uff49gnore") back to plain letters.
     flags += [f"injection:{name} {ex!r}" for name, ex in find_injection(unicodedata.normalize("NFKC", cleaned))]
     if truncated:
-        flags.append(f"truncated:showing first {max_bytes} of {len(raw)} bytes")
+        flags.append(f"truncated:showing first {max_bytes} of {size} bytes")
     # Random fence id: the target cannot pre-write a closing marker.
     tag = f"untrusted-{secrets.token_hex(4)}"
     label = re.sub(r'[<>"\x00-\x1f\x7f]', "", strip_hidden(str(source))[0])[:60]
