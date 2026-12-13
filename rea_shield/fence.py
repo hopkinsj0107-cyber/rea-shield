@@ -151,8 +151,13 @@ def fence(text, source="target", max_bytes=200_000, total_bytes=None):
     size = max(len(raw), total_bytes or 0)
     truncated = size > max_bytes
     if truncated:  # cut on a byte budget, dropping any character split by the cut
-        raw = raw[:max_bytes]
-    text = codecs.getincrementaldecoder("utf-8")("replace").decode(raw, final=not truncated)
+        dec = codecs.getincrementaldecoder("utf-8")("replace")
+        text, pending = dec.decode(raw[:max_bytes]), dec.getstate()[0]
+        after = raw[max_bytes:max_bytes + 3]
+        if pending and after and (pending + after).decode("utf-8", "replace")[0] == "\ufffd":
+            text += "\ufffd"  # not a split character: malformed bytes inside the budget
+    else:
+        text = raw.decode("utf-8", "replace")
     cleaned, counts = strip_hidden(text)
     flags = [f"hidden:{k}:{n}" for k, n in sorted(counts.items())]
     # Hidden characters can split a phrase, so match on the cleaned text; NFKC folds

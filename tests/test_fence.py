@@ -323,3 +323,15 @@ def test_untrusted_word_alone_is_not_a_fence_marker():
 def test_invalid_bytes_under_the_limit_are_not_reported_as_truncated():
     r = fence(b"\xff" * 150, max_bytes=200, total_bytes=150)  # 150 U+FFFD re-encode to 450 bytes
     assert r.cleaned == "\ufffd" * 150 and not any(f.startswith("truncated") for f in r.flags)
+
+
+@pytest.mark.parametrize("raw,cut,shown", [
+    (b"ab\xe2cd", 3, "ab\ufffd"),             # a lead byte at the cut, then ASCII: malformed, shown
+    (b"ab\xf0\x9fcd", 3, "ab\ufffd"),         # a malformed prefix straddling the cut
+    (b"ab\xf0\x9fcd", 4, "ab\ufffd"),         # a malformed prefix wholly inside the budget
+    (b"ab\xe2\x82\xac!", 3, "ab"),             # a valid character split by the cut: dropped
+    (b"ab\xe2\x82\xac!", 4, "ab"),
+    (b"ab\xf0\x9f\x98\x80!", 5, "ab"),
+])
+def test_truncation_keeps_malformed_bytes_inside_the_budget(raw, cut, shown):
+    assert fence(raw, max_bytes=cut).cleaned == shown
