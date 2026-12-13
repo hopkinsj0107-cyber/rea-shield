@@ -178,6 +178,18 @@ def find_injection(text):
     return found
 
 
+def _completes(pending, after):
+    """True if `after` finishes the valid character that `pending` (bytes cut off at the
+    budget) starts, so that character was split by the cut and must not appear at all."""
+    for k in range(1, 4):
+        try:
+            (pending + after[:k]).decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        return True
+    return False
+
+
 def fence(text, source="target", max_bytes=200_000, total_bytes=None):
     """Clean and wrap text from a target. `source` is a short label such as "strings" or "page".
 
@@ -196,7 +208,7 @@ def fence(text, source="target", max_bytes=200_000, total_bytes=None):
         dec = codecs.getincrementaldecoder("utf-8")("replace")
         text, pending = dec.decode(raw[:max_bytes]), dec.getstate()[0]
         after = raw[max_bytes:max_bytes + 3]
-        if pending and after and (pending + after).decode("utf-8", "replace")[0] == "\ufffd":
+        if pending and after and not _completes(pending, after):
             text += "\ufffd"  # not a split character: malformed bytes inside the budget
     else:
         text = raw.decode("utf-8", "replace")

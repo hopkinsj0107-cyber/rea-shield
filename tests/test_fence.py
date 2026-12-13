@@ -379,3 +379,8 @@ def test_marks_joined_by_a_stripped_separator_are_cut_too():
     r = fence("x" + "\u0301" * 20 + "\u200b" + "\u0300" * 20)
     assert r.cleaned.count("\u0301") + r.cleaned.count("\u0300") == 30
     assert "hidden:combining-overflow:10" in r.flags and "hidden:zero-width:1" in r.flags
+
+
+def test_a_valid_replacement_character_split_by_the_cut_is_dropped():
+    r = fence(b"a" * 9 + "\ufffd".encode(), max_bytes=10)  # U+FFFD is 3 bytes; the cut falls after 1
+    assert r.cleaned == "a" * 9

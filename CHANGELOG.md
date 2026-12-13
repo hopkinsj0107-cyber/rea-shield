@@ -35,5 +35,6 @@ First public release.
   `measure_tools.py` checks JSON-RPC ids, version and `nextCursor`, and escapes any text from
   `rea mcp` before logging it. It reads the child as UTF-8 with replacement, caps line size,
   total output, pages and cursor length, refuses a repeated cursor, writes from its own thread
-  so a child that stops reading cannot block it past the deadline, and shows the child stderr
-  (last 20 lines, escaped) only with `--stderr`.
+  so a child that stops reading cannot block it past the deadline, and shows rea's own messages
+  (its JSON-RPC error text, and the last 20 stderr lines, escaped) only with `--stderr`;
+  limits count UTF-8 bytes.

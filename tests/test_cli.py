@@ -139,3 +139,18 @@ def test_no_stderr_at_all_writes_nothing_to_stdout(monkeypatch, capsys):
     assert main(["fence"]) == 0
     out = capsys.readouterr().out
     assert "hi\n" in out and "rea-shield:" not in out  # the flag count had nowhere to go
+
+
+def test_closed_stdout_is_exit_one_not_a_silent_success(monkeypatch, capsys):
+    import io
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"hi")))
+    monkeypatch.setattr("sys.stdout", None)
+    assert main(["fence"]) == 1
+    assert capsys.readouterr().err == "rea-shield: could not write the output: OSError\n"
+
+
+def test_version_exits_one_when_it_cannot_be_written(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdout", _FullStdout(BrokenPipeError(32, "Broken pipe")))
+    assert main(["--version"]) == 1
+    monkeypatch.setattr("sys.stdout", None)
+    assert main(["--version"]) == 1

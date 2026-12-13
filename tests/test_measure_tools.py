@@ -39,6 +39,10 @@ FAKE = textwrap.dedent('''
             sys.stdout.buffer.flush()
         if mode == "deep-json":  # nesting deep enough to raise RecursionError in json.loads
             print("[" * 200000 + "]" * 200000, flush=True)
+        if mode == "wide-line":  # 600 characters, 1200 bytes
+            sys.stdout.flush()
+            sys.stdout.buffer.write(("\\u00e9" * 600 + "\\n").encode())
+            sys.stdout.buffer.flush()
         if mode == "long-line":
             print("x" * 5000, flush=True)
         if mode == "log-flood":
@@ -55,6 +59,9 @@ FAKE = textwrap.dedent('''
                               "result": {"tools": [{"name": "a"}], "nextCursor": cur}}), flush=True)
             continue
         if m["method"] == "tools/list" and mode == "stop-reading":  # pages forever, reads nothing
+            if os.environ.get("FAKE_HELPER"):  # a grandchild that keeps this process's stdin open
+                __import__("subprocess").Popen([sys.executable, "-c", "import time; time.sleep(8)"],
+                                               stdout=-3, stderr=-3)
             i = m["id"]
             while True:
                 print(json.dumps({"jsonrpc": "2.0", "id": i, "result": {
@@ -140,7 +147,10 @@ def test_hung_server_times_out(rea, monkeypatch, capsys):
 def test_jsonrpc_error_is_reported(rea, monkeypatch, capsys):
     monkeypatch.setenv("FAKE_MODE", "error")
     assert mt.main(["--rea", rea]) == 1
-    assert "boom" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "returned an error (code -1)" in err and "boom" not in err
+    assert mt.main(["--rea", rea, "--stderr"]) == 1
+    assert "returned an error (code -1): boom" in capsys.readouterr().err
 
 
 def test_names_prints_one_tool_per_line(rea, capsys):
@@ -167,9 +177,9 @@ def test_malformed_tools_reply_is_an_error_not_zero_tools(rea, monkeypatch, caps
 
 def test_error_member_that_is_not_an_object_is_reported_cleanly(rea, monkeypatch, capsys):
     monkeypatch.setenv("FAKE_MODE", "string-error")
-    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    assert mt.main(["--rea", rea, "--families", "direct", "--stderr"]) == 1
     err = capsys.readouterr().err
-    assert "returned an error: plain string error" in err and "Traceback" not in err
+    assert "returned an error (code ?): plain string error" in err and "Traceback" not in err
 
 
 def test_json_lines_that_are_not_objects_are_skipped_like_log_lines(rea, monkeypatch, capsys):
@@ -180,10 +190,10 @@ def test_json_lines_that_are_not_objects_are_skipped_like_log_lines(rea, monkeyp
 
 def test_child_error_text_is_escaped_before_it_reaches_the_log(rea, monkeypatch, capsys):
     monkeypatch.setenv("FAKE_MODE", "hostile-error")
-    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    assert mt.main(["--rea", rea, "--families", "direct", "--stderr"]) == 1
     err = capsys.readouterr().err
     assert "\x1b" not in err and "\u202e" not in err
-    assert "returned an error: \\x1b]0;pwn\\x07 \\u202ehi" in err
+    assert "returned an error (code ?): \\x1b]0;pwn\\x07 \\u202ehi" in err
 
 
 def test_child_stderr_tail_is_escaped(rea, monkeypatch, capsys):
@@ -261,3 +271,40 @@ def test_a_child_that_stops_reading_cannot_block_past_the_page_cap(rea, monkeypa
     assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "20"]) == 1
     assert time.monotonic() - t0 < 15
     assert "more than 50 pages" in capsys.readouterr().err
+
+
+def test_an_error_message_is_not_printed_by_default(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "hostile-error")
+    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    err = capsys.readouterr().err
+    assert "returned an error (code ?)" in err and "pwn" not in err
+
+
+def test_the_line_and_total_limits_count_bytes_not_characters(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "wide-line")
+    monkeypatch.setattr(mt, "MAX_LINE", 1000)  # 600 characters, 1200 bytes
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "10"]) == 1
+    assert "sent a line over 1000 bytes" in capsys.readouterr().err
+    monkeypatch.setattr(mt, "MAX_LINE", 2000)
+    monkeypatch.setattr(mt, "MAX_TOTAL", 1500)  # one 1200-byte line fits, two do not
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "10"]) == 1
+    assert "sent more than 1500 bytes" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["inf", "-inf", "nan", "0", "-1", "abc"])
+def test_a_timeout_that_is_not_a_positive_finite_number_is_a_usage_error(rea, capsys, bad):
+    with pytest.raises(SystemExit) as e:
+        mt.main(["--rea", rea, f"--timeout={bad}"])
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and "--timeout" in err and "Traceback" not in err
+
+
+def test_cleanup_does_not_wait_for_a_grandchild_holding_stdin(rea, monkeypatch, capsys):
+    import time
+    monkeypatch.setenv("FAKE_MODE", "stop-reading")
+    monkeypatch.setenv("FAKE_HELPER", "1")
+    monkeypatch.setattr(mt, "MAX_PAGES", 75)
+    t0 = time.monotonic()
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "0.5"]) == 1
+    assert time.monotonic() - t0 < 4
+    capsys.readouterr()

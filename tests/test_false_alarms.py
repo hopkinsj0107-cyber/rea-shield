@@ -28,3 +28,10 @@ def test_nothing_readable_exits_one(monkeypatch, capsys):
     monkeypatch.setattr(fa, "strings_of", lambda path, min_len=6: None)
     assert fa.main(["/bin/x"]) == 1
     assert "no binary could be read" in capsys.readouterr().err
+
+
+def test_a_path_given_twice_counts_once(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(fa, "strings_of", lambda path, min_len=6: FAKE.get(path))
+    (tmp_path / "link").symlink_to("/bin/login-ish")
+    assert fa.main(["/bin/login-ish", "/bin/login-ish", str(tmp_path / "link")]) == 0
+    assert "binaries=1 " in capsys.readouterr().out

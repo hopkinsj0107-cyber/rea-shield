@@ -41,8 +41,12 @@ def strings_of(path, min_len=6, timeout=10):
 
 def scan(paths, min_len=6):
     """(binaries read, bytes read, {path: [injection flags]} for the flagged ones)."""
-    read, size, flagged = 0, 0, {}
+    read, size, flagged, seen = 0, 0, {}, set()
     for path in paths:
+        real = os.path.realpath(path)
+        if real in seen:  # the same file twice would count in the rate's denominator twice
+            continue
+        seen.add(real)
         out = strings_of(path, min_len)
         if out is None:
             continue

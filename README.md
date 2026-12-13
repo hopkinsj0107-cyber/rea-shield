@@ -86,6 +86,9 @@ REA's `REA_MCP_TOOL_FAMILIES` setting limits which tools the MCP server advertis
 | lean-web | direct,session,browser,javascript-runtime | 81 | 118,061 | ~29,500 |
 | native-only | direct,native,session | 117 | 165,901 | ~41,500 |
 
+If `measure_tools.py` fails, it prints a fixed message. `--stderr` adds rea's own messages (its error
+text and the last lines of its stderr, escaped); they may include anything rea prints.
+
 `lean` is not read-only: it still includes `capture_process_scenario`, which runs a command, and
 the `set_*` and annotation writes. See [profiles/lean.md](profiles/lean.md).
 

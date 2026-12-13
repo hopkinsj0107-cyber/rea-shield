@@ -47,7 +47,7 @@ def _clean(s, limit=300):
 
 
 def _pump(stream, sink, limit, strict=True):
-    """Lines from `stream` to `sink`, each at most `limit` characters, then None for the end.
+    """Lines from `stream` to `sink`, each at most `limit` characters (strict: UTF-8 bytes), then None for the end.
     strict: a longer line sends _TOO_LONG and stops; otherwise it arrives in pieces.
     The end is always sent, even if the read fails, so the reader never waits for nothing."""
     try:
@@ -55,7 +55,7 @@ def _pump(stream, sink, limit, strict=True):
             line = stream.readline(limit + 1 if strict else limit)
             if not line:
                 break
-            if strict and len(line) > limit:
+            if strict and len(line.encode("utf-8", "replace")) > limit:  # bytes, not characters
                 sink(_TOO_LONG)
                 break
             sink(line)
@@ -102,13 +102,16 @@ def tools_list(rea, families, timeout=60.0, show_stderr=False):
     writer.start()
     deadline = time.monotonic() + timeout
     scope = families or "(all)"
-    read = [0]  # stdout characters taken so far
+    read = [0]  # stdout bytes (UTF-8) taken so far
 
-    def fail(why):
+    def fail(why, detail=None):
+        """detail (rea's own error text) is shown only with show_stderr, like rea's stderr."""
         p.kill()
         p.wait()
         if not show_stderr:
             return MeasureError(f"rea mcp ({scope}) {why} (--stderr shows rea's error output)")
+        if detail is not None:
+            why += f": {_clean(detail)}"
         tail = "\n".join(_clean(line.rstrip("\r\n")) for line in list(err)).strip()
         return MeasureError(f"rea mcp ({scope}) {why}" + (f"\nrea stderr:\n{tail}" if tail else ""))
 
@@ -133,7 +136,7 @@ def tools_list(rea, families, timeout=60.0, show_stderr=False):
                     raise fail(f"closed its output without answering and timed out after {timeout:g} s")
                 time.sleep(0.05)  # let the stderr pump finish
                 raise fail(f"exited with exit code {p.returncode} before answering")
-            read[0] += len(line)
+            read[0] += len(line.encode("utf-8", "replace"))
             if read[0] > MAX_TOTAL:
                 raise fail(f"sent more than {MAX_TOTAL} bytes")
             try:
@@ -146,8 +149,10 @@ def tools_list(rea, families, timeout=60.0, show_stderr=False):
                 raise fail("sent a malformed reply (not JSON-RPC 2.0)")
             if "error" in r:
                 e = r["error"]
-                why = e.get("message", e) if isinstance(e, dict) else e
-                raise fail(f"returned an error: {_clean(why)}")
+                code = e.get("code") if isinstance(e, dict) else None
+                code = code if type(code) is int else "?"
+                msg = e.get("message", e) if isinstance(e, dict) else e
+                raise fail(f"returned an error (code {code})", msg)
             if not isinstance(r.get("result"), dict):
                 raise fail("sent a malformed reply (no result object)")
             return r["result"]
@@ -189,16 +194,27 @@ def tools_list(rea, families, timeout=60.0, show_stderr=False):
         if p.poll() is None:
             p.kill()
             p.wait()
-        writer.join(timeout=5)  # a dead child fails its blocked write, so this is quick
-        try:
-            p.stdin.close()  # now, not at garbage collection, where a broken pipe is a warning
-        except (OSError, ValueError):
-            pass
+        writer.join(timeout=1)  # a dead child fails its blocked write, so this is quick
+        if not writer.is_alive():  # else a grandchild holds the pipe: close() would wait on the writer's lock
+            try:
+                p.stdin.close()  # now, not at garbage collection, where a broken pipe is a warning
+            except (OSError, ValueError):
+                pass
 
 
 def _row(name, fam, tools):
     size = len(json.dumps(tools, separators=(",", ":")).encode())
     return (name, fam or "(all)", len(tools), size, size // 4)
+
+
+def _timeout(s):
+    try:
+        n = float(s)
+    except ValueError:
+        n = float("nan")
+    if not 0 < n < float("inf"):
+        raise argparse.ArgumentTypeError(f"must be a finite number of seconds above 0 (got {s!r})")
+    return n
 
 
 def main(argv=None):
@@ -208,9 +224,10 @@ def main(argv=None):
     ap.add_argument("--families", help="measure only this comma-separated family list")
     ap.add_argument("--names", metavar="SCOPE", choices=sorted(SCOPES),
                     help="print the tool names in a named scope, one per line")
-    ap.add_argument("--timeout", type=float, default=60.0, help="seconds per scope (default 60)")
+    ap.add_argument("--timeout", type=_timeout, default=60.0, help="seconds per scope (default 60)")
     ap.add_argument("--stderr", action="store_true",
-                    help="on failure, show the last lines of rea's stderr (escaped); may hold secrets")
+                    help="on failure, show rea's own messages (its error text and the last lines of its "
+                         "stderr, escaped); may include anything rea prints, a secret too")
     a = ap.parse_args(argv)
     rea = a.rea or a.rea_pos or "rea"
     try:

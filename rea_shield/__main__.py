@@ -43,6 +43,8 @@ def _read_stdin(limit):
 
 def _emit(r):
     """Fenced text (flags included) to stdout."""
+    if sys.stdout is None:  # closed stdout: nothing can be written, which is a failure
+        raise OSError("no stdout")
     out = getattr(sys.stdout, "buffer", None)
     if out is None:
         print(r.text)
@@ -74,15 +76,19 @@ def _say(msg):
         _silence(sys.stderr)
 
 
+def _write_failed(e):
+    _silence(sys.stdout)
+    _say(f"rea-shield: could not write the output: {type(e).__name__}")
+    return 1
+
+
 def _emit_or_fail(r):
     """_emit, with a closed pipe or full disk as exit 1 and a fixed message, never a traceback.
     Then only a count goes to stderr, never target text."""
     try:
         _emit(r)
     except OSError as e:
-        _silence(sys.stdout)
-        _say(f"rea-shield: could not write the output: {type(e).__name__}")
-        return 1
+        return _write_failed(e)
     n = len(r.flags)
     _say(f"rea-shield: {n} flag{'' if n == 1 else 's'}")
     return 0
@@ -98,12 +104,22 @@ def _positive_kb(s):
     return n
 
 
+class _Version(argparse.Action):
+    """--version whose write failure is an exit code: argparse's own action ignores it."""
+    def __call__(self, parser, namespace, values, option_string=None):
+        if sys.stdout is None:
+            raise OSError("no stdout")
+        sys.stdout.write(f"rea-shield {__version__}\n")
+        sys.stdout.flush()
+        parser.exit()
+
+
 def _parser():
     p = argparse.ArgumentParser(
         prog="rea-shield",
         description="Fence untrusted target text so an AI agent treats it as data, not instructions.",
         epilog="Exit codes: 0 ok (flags or not), 1 output not written, 2 usage error.")
-    p.add_argument("--version", action="version", version=f"rea-shield {__version__}")
+    p.add_argument("--version", action=_Version, nargs=0, help="show the version and exit")
     sub = p.add_subparsers(dest="command", metavar="{fence}")
     sub.required = True
     f = sub.add_parser("fence", help="fence text read from stdin",
@@ -119,6 +135,8 @@ def main(argv=None):
         args = _parser().parse_args(argv)
     except SystemExit as e:  # argparse: 0 for --help/--version, 2 for usage errors
         return e.code if isinstance(e.code, int) else 2
+    except OSError as e:  # --version could not be written
+        return _write_failed(e)
     head, total = _read_stdin(args.max_kb * 1024)
     return _emit_or_fail(fence(head, source=args.source, max_bytes=args.max_kb * 1024,
                                total_bytes=total))
