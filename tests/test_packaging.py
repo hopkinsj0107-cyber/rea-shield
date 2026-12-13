@@ -57,3 +57,10 @@ def test_ci_installs_only_hash_locked_tools():
     assert ("pytest", "8.4.2") in reqs and ("setuptools", "80.9.0") in reqs
     blocks = re.split(r"\n(?=[A-Za-z])", lock.split("\n", 2)[2])
     assert blocks and all("--hash=sha256:" in b for b in blocks if b.strip())
+
+
+@pytest.mark.parametrize("doc", ["README.md", ".agents/skills/rea-shield/SKILL.md"])
+def test_git_install_lines_are_pinned_to_the_release_tag(doc):
+    text = (ROOT / doc).read_text(encoding="utf-8")
+    urls = re.findall(r"git\+https://\S+?(?=[`\s])", text)
+    assert urls and all(u.endswith("@v" + rea_shield.__version__) for u in urls)
