@@ -19,10 +19,11 @@ First public release.
   carrying the fence's random id, so target text that starts with `flag:` cannot pass as a
   finding; target text imitating `end-of-flags` or a fence id is flagged as `fence-marker`; every
   injection pattern runs in linear time on worst-case input up to the 200 KB cap (tested); stderr gets only a count. Input is read as bytes and decoded as UTF-8 with
-  replacement; a cut at `--max-kb` drops only a character it splits. `--max-kb` caps both
-  output and how much of stdin is held in memory. A closed or full stderr never becomes a
-  traceback.
+  replacement; a cut at `--max-kb` drops only a character it splits. `--max-kb` caps how much
+  of stdin is kept (and held in memory), not the output: fence lines, flags and U+FFFD for
+  invalid bytes make the output larger. A closed or full stderr never becomes a traceback.
 - Exit codes: 0 ok, 1 the output could not be written (closed pipe, full disk), 2 usage error.
+  Any other failure, such as an error reading stdin, is a Python traceback (exit code 1).
 - CI installs pytest and setuptools from a hash-locked `requirements-ci.txt`.
 - `SKILL.md` rules for agents analysing untrusted targets.
 - `profiles/lean.md` and `tools/measure_tools.py`: REA's tool list cut from 285 tools to 67

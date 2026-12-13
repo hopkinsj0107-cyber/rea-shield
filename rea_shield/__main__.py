@@ -110,7 +110,7 @@ def _parser():
                        description="Read target text on stdin and print it inside an untrusted fence.")
     f.add_argument("--source", default="stdin", help="short label for where the text came from")
     f.add_argument("--max-kb", type=_positive_kb, default=DEFAULT_MAX_KB,
-                   help=f"keep at most this many KB of text (default {DEFAULT_MAX_KB})")
+                   help=f"keep at most this many KB of input (default {DEFAULT_MAX_KB})")
     return p
 
 
