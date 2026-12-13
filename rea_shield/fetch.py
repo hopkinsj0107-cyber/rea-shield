@@ -69,6 +69,24 @@ def _is_public_ip(a):
     return ip in _V6_GLOBAL_UNICAST and not any(ip in n for n in _V6_BLOCKED)
 
 
+class FetchError(ValueError):
+    """A refusal or failure whose message is fixed text: never a URL, header or other
+    target-controlled string, so it is safe to print outside the fence."""
+
+
+def source_label(url):
+    """The URL with userinfo, query and fragment removed: safe to show as a source label."""
+    u = urllib.parse.urlsplit(url)
+    host = u.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    try:
+        port = f":{u.port}" if u.port else ""
+    except ValueError:
+        port = ""
+    return f"{u.scheme}://{host}{port}{u.path or '/'}"
+
+
 def _getaddrinfo(host, port, deadline):
     """socket.getaddrinfo with the fetch deadline: it has no timeout of its own, so it runs
     in a daemon thread and is abandoned when the time is up."""
@@ -94,17 +112,17 @@ def _resolve_public(url, deadline):
     non-public. Returns (host, port, ip)."""
     u = urllib.parse.urlparse(url)
     if u.scheme != "https" or not u.hostname:
-        raise ValueError(f"refusing non-https url: {url}")
+        raise FetchError("refusing a non-https url")
     port = u.port or 443
     try:
         addrs = [ai[4][0] for ai in _getaddrinfo(u.hostname, port, deadline)]
-    except socket.gaierror as e:
-        raise ValueError(f"cannot resolve {u.hostname}: {e}")
+    except socket.gaierror:
+        raise FetchError("cannot resolve the host name")
     if not addrs:
-        raise ValueError(f"cannot resolve {u.hostname}: no addresses")
+        raise FetchError("cannot resolve the host name")
     for a in addrs:
         if not _is_public_ip(a):
-            raise ValueError(f"refusing non-public address {a} for {u.hostname}")
+            raise FetchError("refusing a non-public address")
     return u.hostname, port, addrs[0]
 
 
@@ -185,7 +203,7 @@ def fetch_html(url):
     try:
         return _fetch(url, deadline)
     except socket.timeout:
-        raise ValueError(f"timed out fetching {url} (limit {FETCH_SECONDS} s for the whole fetch)")
+        raise FetchError(f"timed out (limit {FETCH_SECONDS:g} s for the whole fetch)")
 
 
 def _fetch(url, deadline):
@@ -202,12 +220,12 @@ def _fetch(url, deadline):
                 url = urllib.parse.urljoin(url, loc.strip()).split("#")[0]
                 continue
             if not 200 <= r.status < 300:
-                raise RuntimeError(f"fetch failed: HTTP {r.status} for {url}")
+                raise FetchError(f"fetch failed: HTTP {int(r.status)}")
             ctype = r.getheader("Content-Type") or ""
             if "text/html" not in ctype and "application/xhtml+xml" not in ctype:
-                raise ValueError(f"not an HTML page (content-type: {ctype})")
+                raise FetchError("not an HTML page")
             if int(r.getheader("Content-Length") or 0) > MAX_BYTES:
-                raise ValueError(f"page too large (over {MAX_BYTES // 2**20} MB): {url}")
+                raise FetchError(f"page too large (over {MAX_BYTES // 2**20} MB)")
             chunks, size = [], 0
             while True:
                 c = r.read1(65536)  # each underlying recv gets only the time left
@@ -215,9 +233,9 @@ def _fetch(url, deadline):
                     break
                 size += len(c)
                 if size > MAX_BYTES:
-                    raise ValueError(f"page too large (over {MAX_BYTES // 2**20} MB): {url}")
+                    raise FetchError(f"page too large (over {MAX_BYTES // 2**20} MB)")
                 chunks.append(c)
             return _decode(b"".join(chunks), ctype), url
         finally:
             conn.close()
-    raise ValueError(f"too many redirects (more than {MAX_REDIRECTS})")
+    raise FetchError(f"too many redirects (more than {MAX_REDIRECTS})")

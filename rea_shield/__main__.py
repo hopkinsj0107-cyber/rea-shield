@@ -71,13 +71,16 @@ def main(argv=None):
     if args.command == "fence":
         _emit(fence(_read_stdin(), source=args.source, max_bytes=args.max_kb * 1024))
         return 0
-    from .fetch import fetch_html
+    from .fetch import FetchError, fetch_html, source_label
     try:
         html, final = fetch_html(args.url)
     except (ValueError, RuntimeError, OSError) as e:
-        print(f"rea-shield: fetch refused or failed: {e}", file=sys.stderr)
+        # Only FetchError text is fixed; any other message can quote the target (a header,
+        # a host name in a certificate error), so print just the exception's type.
+        why = str(e) if isinstance(e, FetchError) else type(e).__name__
+        print(f"rea-shield: fetch refused or failed: {why}", file=sys.stderr)
         return 1
-    _emit(fence(html, source=final, max_bytes=args.max_kb * 1024))
+    _emit(fence(html, source=source_label(final), max_bytes=args.max_kb * 1024))
     return 0
 
 
