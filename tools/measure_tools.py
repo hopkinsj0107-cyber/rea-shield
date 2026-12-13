@@ -80,8 +80,11 @@ def tools_list(rea, families, timeout=60.0):
                 line = lines.get(timeout=left)
             except queue.Empty:
                 raise fail(f"timed out after {timeout:g} s")
-            if line is None:
-                p.wait()
+            if line is None:  # stdout closed; the process may still be running
+                try:
+                    p.wait(timeout=max(deadline - time.monotonic(), 0))
+                except subprocess.TimeoutExpired:
+                    raise fail(f"closed its output without answering and timed out after {timeout:g} s")
                 time.sleep(0.05)  # let the stderr pump finish
                 raise fail(f"exited with exit code {p.returncode} before answering")
             try:
@@ -92,7 +95,9 @@ def tools_list(rea, families, timeout=60.0):
                 continue
             if "error" in r:
                 raise fail(f"returned an error: {r['error'].get('message', r['error'])}")
-            return r.get("result") or {}
+            if not isinstance(r.get("result"), dict):
+                raise fail("sent a malformed reply (no result object)")
+            return r["result"]
 
     try:
         send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
@@ -107,7 +112,10 @@ def tools_list(rea, families, timeout=60.0):
                 msg["params"] = {"cursor": cursor}
             send(msg)
             result = reply(req)
-            tools.extend(result.get("tools", []))
+            page = result.get("tools")
+            if not isinstance(page, list) or not all(isinstance(t, dict) and "name" in t for t in page):
+                raise fail("sent a malformed tools/list reply (no list of named tools)")
+            tools.extend(page)
             cursor = result.get("nextCursor")
             if not cursor:
                 return tools

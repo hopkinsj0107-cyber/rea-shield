@@ -27,6 +27,14 @@ FAKE = textwrap.dedent('''
             continue
         if mode == "hang":
             time.sleep(30)
+        if mode == "close-stdout":  # closes its output but keeps running
+            os.close(1)
+            time.sleep(30)
+        if m["method"] == "tools/list" and mode in ("no-result", "no-tools", "bad-tools"):
+            reply = {"no-result": {}, "no-tools": {"result": {}},
+                     "bad-tools": {"result": {"tools": "alpha"}}}[mode]
+            print(json.dumps({"jsonrpc": "2.0", "id": m["id"], **reply}), flush=True)
+            continue
         if m["method"] == "initialize":
             r = {"protocolVersion": "2025-11-25", "capabilities": {}, "serverInfo": {"name": "fake"}}
         elif mode == "error":
@@ -94,3 +102,20 @@ def test_jsonrpc_error_is_reported(rea, monkeypatch, capsys):
 def test_names_prints_one_tool_per_line(rea, capsys):
     assert mt.main(["--rea", rea, "--names", "lean"]) == 0
     assert capsys.readouterr().out == "alpha\nbeta\ngamma\n"
+
+
+def test_closed_stdout_with_a_live_process_still_times_out(rea, monkeypatch, capsys):
+    import time
+    monkeypatch.setenv("FAKE_MODE", "close-stdout")
+    t0 = time.monotonic()
+    assert mt.main(["--rea", rea, "--timeout", "1"]) == 1
+    assert time.monotonic() - t0 < 5
+    assert "rea mcp" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("mode", ["no-result", "no-tools", "bad-tools"])
+def test_malformed_tools_reply_is_an_error_not_zero_tools(rea, monkeypatch, capsys, mode):
+    monkeypatch.setenv("FAKE_MODE", mode)
+    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    cap = capsys.readouterr()
+    assert "malformed" in cap.err and "\t0\t" not in cap.out
