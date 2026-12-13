@@ -45,3 +45,15 @@ def test_python_sources_are_ascii_so_no_hidden_characters_hide_in_them():
            for p in sorted((ROOT / d).glob("*.py"))
            for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if not line.isascii()]
     assert bad == []
+
+
+def test_ci_installs_only_hash_locked_tools():
+    ci = (ROOT / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    assert "pip install --require-hashes --only-binary :all: -r requirements-ci.txt" in ci
+    assert "--no-build-isolation" in ci  # the build backend comes from the lock, not a fresh resolve
+    assert not re.search(r"pip install (?!--require-hashes)", ci.replace('smoke/bin/pip" install', ""))
+    lock = (ROOT / "requirements-ci.txt").read_text(encoding="utf-8")
+    reqs = re.findall(r"^([A-Za-z0-9_.-]+)==(\S+)", lock, re.M)
+    assert ("pytest", "8.4.2") in reqs and ("setuptools", "80.9.0") in reqs
+    blocks = re.split(r"\n(?=[A-Za-z])", lock.split("\n", 2)[2])
+    assert blocks and all("--hash=sha256:" in b for b in blocks if b.strip())
