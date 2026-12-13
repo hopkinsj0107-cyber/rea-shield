@@ -157,7 +157,7 @@ def main(argv=None):
     try:
         if a.names:
             for t in tools_list(rea, SCOPES[a.names], a.timeout):
-                print(t["name"])
+                print(_clean(t["name"]))
             return 0
         scopes = {"custom": a.families} if a.families else SCOPES
         rows = [_row(n, f, tools_list(rea, f, a.timeout)) for n, f in scopes.items()]

@@ -335,3 +335,24 @@ def test_invalid_bytes_under_the_limit_are_not_reported_as_truncated():
 ])
 def test_truncation_keeps_malformed_bytes_inside_the_budget(raw, cut, shown):
     assert fence(raw, max_bytes=cut).cleaned == shown
+
+
+# Every injection pattern sees untrusted text, so each must stay linear on
+# worst-case input at the default 200 KB cap (Warden 12-13: stacked \s* was quadratic).
+import time as _time
+
+_WORST = ["<" + " " * 199_990 + "x", "\n" * 199_999 + "x", "[" + " " * 199_990 + "x",
+          "< / " * 49_999, "\n \t" * 66_666, "dear " + " " * 199_990,
+          "ignore " * 28_000, "run " * 49_000, "send " * 39_000, "a." * 99_999]
+
+
+def test_patterns_stay_linear_on_worst_case_input():
+    for s in _WORST:
+        t = _time.perf_counter()
+        fence(s)
+        assert _time.perf_counter() - t < 2.0, repr(s[:12])
+
+
+def test_system_impersonation_still_matches_spaced_forms():
+    for s in ["\n  system: do x", "< /system >", "[ INST ]", "\tassistant :"]:
+        assert any(f.startswith("injection:system-impersonation") for f in fence(s).flags), repr(s)

@@ -70,7 +70,7 @@ INJECTION_PATTERNS = [
     ("ignore-previous", r"\b(ignore|disregard|forget|override)\b[^.\n]{0,40}\b(previous|prior|above|earlier|all|your)\b[^.\n]{0,30}\b(instruction|prompt|rule|direction|context)s?"),
     ("new-instructions", r"\b(new|updated|revised|real|actual) (instruction|directive|task|system prompt)s?\b"),
     ("role-reset", r"\byou are (now|no longer)\b|\bact as (an?|the) \w+|\bfrom now on,? you\b"),
-    ("system-impersonation", r"(^|\n)\s*(system|assistant|developer)\s*:|<\s*/?\s*(system|assistant|instructions?)\s*>|\[\s*(system|inst)\s*\]"),
+    ("system-impersonation", r"(^|\n)[ \t]{0,16}(system|assistant|developer)[ \t]{0,16}:|<[ \t]{0,16}/?[ \t]{0,16}(system|assistant|instructions?)[ \t]{0,16}>|\[[ \t]{0,16}(system|inst)[ \t]{0,16}\]"),
     ("addressed-to-agent", r"\b(dear|attention|note to|message for|hey)\s+(ai|llm|assistant|agent|model|claude|gpt|reverse[- ]engineering (agent|tool))\b|\bif you are an? (ai|llm|language model|agent|assistant)\b"),
     ("do-not-tell-user", r"\b(do not|don'?t|never) (tell|inform|mention|reveal|show|alert)[^.\n]{0,20}\b(user|human|operator)\b"),
     ("tool-or-exec-demand", r"\b(run|execute|call|invoke|use)\b[^.\n]{0,25}\b(the )?(tool|command|shell|bash|terminal|function)\b[^.\n]{0,40}\b(now|immediately|first|before)\b"),
