@@ -36,3 +36,12 @@ def test_project_metadata():
     assert "Programming Language :: Python :: 3.9" in p["classifiers"]
     assert all(u.startswith("https://github.com/hopkinsj0107-cyber/rea-shield") for u in p["urls"].values())
     assert p["scripts"] == {"rea-shield": "rea_shield.__main__:main"}
+
+
+def test_python_sources_are_ascii_so_no_hidden_characters_hide_in_them():
+    # Test inputs spell invisible characters as escapes; examples/hostile_strings.txt is the one
+    # file that holds them literally, on purpose.
+    bad = [f"{p.relative_to(ROOT)}:{n}" for d in ("rea_shield", "tests", "tools")
+           for p in sorted((ROOT / d).glob("*.py"))
+           for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if not line.isascii()]
+    assert bad == []
