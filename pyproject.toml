@@ -1,0 +1,10 @@
+[project]
+name = "rea-shield"
+version = "0.1.0"
+description = "Defensive helpers for AI agents analysing untrusted targets with REA"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

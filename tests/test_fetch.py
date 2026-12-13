@@ -1,0 +1,209 @@
+"""Tests for rea_shield.fetch: a local TLS server stands in for the internet; DNS is faked."""
+import socket
+import ssl
+import subprocess
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from rea_shield import fetch as prepass  # same names as the original tests
+PUBLIC_IP = "93.184.215.14"
+PAGE = "<html><head><title>Fake page</title></head><body><article><h1>Hello</h1>" + \
+       "<p>" + "This public page is about weather. " * 20 + "</p></article></body></html>"
+
+
+class _H(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _go(self, loc, code=302):
+        self.send_response(code)
+        self.send_header("Location", loc)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        self.server.hosts.append(self.headers.get("Host"))
+        p = self.path
+        if p == "/ok":
+            body = PAGE.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif p.startswith("/hop/"):
+            n = int(p.split("/")[2])
+            self._go("/ok" if n == 0 else f"/hop/{n - 1}")
+        elif p == "/to-loopback":
+            self._go("http://127.0.0.1:8081/v1/chat/completions")
+        elif p == "/to-loopback-https":
+            self._go("https://127.0.0.1:8081/x")
+        elif p == "/to-cgnat":
+            self._go("https://100.100.12.34/")
+        elif p == "/to-v6-loopback":
+            self._go("https://[::1]:8081/")
+        elif p == "/to-v4mapped":
+            self._go("https://[::ffff:127.0.0.1]/")
+        elif p == "/to-http":
+            self._go("http://public.test/ok")
+        elif p == "/to-private-name":
+            self._go("https://private.test/ok", 301)
+        elif p == "/big-declared":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(50 * 1024 * 1024))
+            self.end_headers()
+        elif p == "/big-chunked":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()  # no length: read until close
+            chunk = b"<p>" + b"x" * 65530 + b"</p>"
+            try:
+                for _ in range(200):  # ~13 MB if nobody stops reading
+                    self.wfile.write(chunk)
+                    self.server.sent += len(chunk)
+            except OSError:
+                pass
+            self.close_connection = True
+        elif p == "/pdf":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", "4")
+            self.end_headers()
+            self.wfile.write(b"%PDF")
+        else:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+
+@pytest.fixture(scope="module")
+def tls_server(tmp_path_factory):
+    d = tmp_path_factory.mktemp("tls")
+    key, crt = d / "k.pem", d / "c.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+                    "-keyout", str(key), "-out", str(crt), "-subj", "/CN=public.test",
+                    "-addext", "subjectAltName=DNS:public.test,DNS:private.test"],
+                   check=True, capture_output=True)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _H)
+    srv.hosts, srv.sent = [], 0
+    sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    sctx.load_cert_chain(crt, key)
+    srv.socket = sctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv, crt
+    srv.shutdown()
+
+
+@pytest.fixture
+def net(tls_server, monkeypatch):
+    """Fake DNS + dial-recorder. Returns a dict the test can inspect/adjust."""
+    srv, crt = tls_server
+    srv.hosts.clear()
+    state = {"dns": {"public.test": [PUBLIC_IP], "private.test": ["192.168.1.5"],
+                     "other.test": [PUBLIC_IP]},
+             "dns_calls": [], "dialled": []}
+
+    def fake_gai(host, port, *a, **kw):
+        try:
+            ips = [str(prepass.ipaddress.ip_address(host))]  # literal IPs resolve to themselves
+        except ValueError:
+            state["dns_calls"].append(host)  # name lookups only (the dial to 127.0.0.1 is the harness)
+            ips = state["dns"][host]
+            if callable(ips):
+                ips = ips()
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                 (ip, port)) for ip in ips]
+
+    def fake_dial(addr, timeout):
+        state["dialled"].append(addr[0])
+        return socket.create_connection(("127.0.0.1", srv.server_address[1]), timeout=timeout)
+
+    monkeypatch.setattr(prepass.socket, "getaddrinfo", fake_gai)
+    monkeypatch.setattr(prepass, "_dial", fake_dial)
+    monkeypatch.setattr(prepass, "_ssl_context", lambda: ssl.create_default_context(cafile=str(crt)))
+    state["srv"] = srv
+    yield state
+
+
+def test_public_page_is_fetched_from_the_checked_ip_with_host_header(net):
+    html, final = prepass.fetch_html("https://public.test/ok")
+    assert "Hello" in html and final == "https://public.test/ok"
+    assert net["dialled"] == [PUBLIC_IP]
+    assert net["srv"].hosts == ["public.test"]
+
+
+@pytest.mark.parametrize("path,why", [
+    ("/to-loopback", "non-https"),           # http://127.0.0.1:8081
+    ("/to-loopback-https", "non-public"),
+    ("/to-cgnat", "non-public"),           # 100.64.0.0/10 CGNAT
+    ("/to-v6-loopback", "non-public"),
+    ("/to-v4mapped", "non-public"),          # ::ffff:127.0.0.1
+    ("/to-http", "non-https"),
+    ("/to-private-name", "non-public"),      # hostname that resolves to 192.168.1.5
+])
+def test_redirect_to_unsafe_target_is_refused_before_any_connection(net, path, why):
+    with pytest.raises(ValueError, match=why):
+        prepass.fetch_html("https://public.test" + path)
+    assert net["dialled"] == [PUBLIC_IP]  # only the first, public hop was ever dialled
+
+
+def test_dns_answer_changing_between_check_and_connect_cannot_rebind(net):
+    answers = iter([[PUBLIC_IP], ["127.0.0.1"], ["127.0.0.1"]])
+    net["dns"]["public.test"] = lambda: next(answers)
+    html, _ = prepass.fetch_html("https://public.test/ok")
+    assert "Hello" in html
+    assert net["dns_calls"] == ["public.test"]   # resolved once
+    assert net["dialled"] == [PUBLIC_IP]         # and the checked IP is the one connected to
+
+
+def test_mixed_dns_answer_with_any_private_address_is_refused(net):
+    net["dns"]["public.test"] = [PUBLIC_IP, "10.0.0.7"]
+    with pytest.raises(ValueError, match="non-public"):
+        prepass.fetch_html("https://public.test/ok")
+    assert net["dialled"] == []
+
+
+def test_five_redirects_ok_six_refused(net):
+    html, final = prepass.fetch_html("https://public.test/hop/4")  # 5 redirects
+    assert "Hello" in html and final == "https://public.test/ok"
+    with pytest.raises(ValueError, match="too many redirects"):
+        prepass.fetch_html("https://public.test/hop/5")  # 6 redirects
+
+
+def test_declared_big_body_refused_without_reading(net):
+    with pytest.raises(ValueError, match="too large"):
+        prepass.fetch_html("https://public.test/big-declared")
+
+
+def test_undeclared_big_body_stops_at_the_cap(net):
+    with pytest.raises(ValueError, match="too large"):
+        prepass.fetch_html("https://public.test/big-chunked")
+    assert net["srv"].sent < prepass.MAX_BYTES + 4 * 1024 * 1024  # we hung up, server did not send 13 MB
+
+
+def test_non_html_refused(net):
+    with pytest.raises(ValueError, match="not an HTML page"):
+        prepass.fetch_html("https://public.test/pdf")
+
+
+def test_cert_is_verified_against_the_hostname(net):
+    with pytest.raises(ssl.SSLCertVerificationError):
+        prepass.fetch_html("https://other.test/ok")  # cert only names public.test/private.test
+
+
+@pytest.mark.parametrize("ip", ["127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.0.1", "100.64.0.1",
+                                "100.127.255.254", "169.254.169.254", "0.0.0.0", "224.0.0.1",
+                                "233.252.0.1", "255.255.255.255", "::1", "::", "fe80::1", "fc00::1",
+                                "ff02::1", "::ffff:10.0.0.1", "64:ff9b::7f00:1", "2002:7f00:1::1"])
+def test_non_public_addresses(ip):
+    assert not prepass._is_public_ip(ip)
+
+
+@pytest.mark.parametrize("ip", ["93.184.215.14", "1.1.1.1", "2606:4700:4700::1111"])
+def test_public_addresses(ip):
+    assert prepass._is_public_ip(ip)
+
+
