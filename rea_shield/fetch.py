@@ -221,7 +221,12 @@ def _decode(body, charset):
 
 
 def fetch_html(url):
-    """GET an https page with every hop checked and pinned. Returns (html, final_url)."""
+    """GET an https page with every hop checked and pinned. Returns (html, final_url).
+
+    A DNS lookup that runs past the deadline is abandoned, not cancelled: its daemon thread
+    may outlive this call until the system resolver gives up. The CLI exits right after, so
+    this is harmless there; a long-lived caller that fetches repeatedly during a DNS outage
+    can accumulate such threads and should bound its own fetch rate."""
     deadline = time.monotonic() + FETCH_SECONDS
     try:
         return _fetch(url, deadline)
