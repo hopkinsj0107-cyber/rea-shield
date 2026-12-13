@@ -32,6 +32,11 @@ class MeasureError(Exception):
     pass
 
 
+def _clean(s, limit=300):
+    """Child text made safe for a log: non-ASCII and control characters escaped, length capped."""
+    return ascii(str(s))[1:-1][:limit]
+
+
 def _pump(stream, sink):
     for line in stream:
         sink(line)
@@ -61,7 +66,7 @@ def tools_list(rea, families, timeout=60.0):
     def fail(why):
         p.kill()
         p.wait()
-        tail = "".join(err[-20:]).strip()
+        tail = "\n".join(_clean(line.rstrip("\r\n")) for line in err[-20:]).strip()
         return MeasureError(f"rea mcp ({scope}) {why}" + (f"\nrea stderr:\n{tail}" if tail else ""))
 
     def send(msg):
@@ -91,12 +96,14 @@ def tools_list(rea, families, timeout=60.0):
                 r = json.loads(line)
             except ValueError:
                 continue  # not JSON-RPC (a log line on stdout); skip it
-            if not isinstance(r, dict) or r.get("id") != want_id:
+            if not isinstance(r, dict) or type(r.get("id")) is not int or r["id"] != want_id:
                 continue  # valid JSON but not a JSON-RPC object, or another request's reply
+            if r.get("jsonrpc") != "2.0":
+                raise fail("sent a malformed reply (not JSON-RPC 2.0)")
             if "error" in r:
                 e = r["error"]
                 why = e.get("message", e) if isinstance(e, dict) else e
-                raise fail(f"returned an error: {why}")
+                raise fail(f"returned an error: {_clean(why)}")
             if not isinstance(r.get("result"), dict):
                 raise fail("sent a malformed reply (no result object)")
             return r["result"]
@@ -121,8 +128,10 @@ def tools_list(rea, families, timeout=60.0):
                 raise fail("sent a malformed tools/list reply (no list of named tools)")
             tools.extend(page)
             cursor = result.get("nextCursor")
-            if not cursor:
+            if cursor is None:  # absent (or null): the last page
                 return tools
+            if not isinstance(cursor, str) or not cursor:
+                raise fail("sent a malformed nextCursor (not a non-empty string)")
             req += 1
     finally:
         if p.poll() is None:

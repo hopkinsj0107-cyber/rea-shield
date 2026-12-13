@@ -34,13 +34,24 @@ FAKE = textwrap.dedent('''
             print("[1, 2]", flush=True)
             print("null", flush=True)
         if m["method"] == "tools/list" and mode in ("no-result", "no-tools", "bad-tools",
-                                                    "string-error", "number-name"):
+                                                    "string-error", "number-name", "hostile-error",
+                                                    "zero-cursor", "list-cursor", "no-version",
+                                                    "bool-id"):
             reply = {"no-result": {}, "no-tools": {"result": {}},
                      "bad-tools": {"result": {"tools": "alpha"}},
                      "string-error": {"error": "plain string error"},
+                     "hostile-error": {"error": {"message": "\\x1b]0;pwn\\x07 \\u202ehi"}},
+                     "zero-cursor": {"result": {"tools": [{"name": "a"}], "nextCursor": 0}},
+                     "list-cursor": {"result": {"tools": [{"name": "a"}], "nextCursor": []}},
+                     "no-version": {"jsonrpc": "1.0", "result": {"tools": []}},
+                     "bool-id": {"id": True, "result": {"tools": []}},
                      "number-name": {"result": {"tools": [{"name": 5}]}}}[mode]
             print(json.dumps({"jsonrpc": "2.0", "id": m["id"], **reply}), flush=True)
             continue
+        if mode == "hostile-stderr":
+            sys.stderr.write("\\x1b[2Jcleared \\u200bhidden\\n")
+            sys.stderr.flush()
+            sys.exit(3)
         if m["method"] == "initialize":
             r = {"protocolVersion": "2025-11-25", "capabilities": {}, "serverInfo": {"name": "fake"}}
         elif mode == "error":
@@ -138,3 +149,31 @@ def test_json_lines_that_are_not_objects_are_skipped_like_log_lines(rea, monkeyp
     monkeypatch.setenv("FAKE_MODE", "non-object-lines")
     assert mt.main(["--rea", rea, "--names", "lean"]) == 0
     assert capsys.readouterr().out == "alpha\nbeta\ngamma\n"
+
+
+def test_child_error_text_is_escaped_before_it_reaches_the_log(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "hostile-error")
+    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\u202e" not in err
+    assert "returned an error: \\x1b]0;pwn\\x07 \\u202ehi" in err
+
+
+def test_child_stderr_tail_is_escaped(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "hostile-stderr")
+    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "\u200b" not in err and "\\x1b[2Jcleared \\u200bhidden" in err
+
+
+@pytest.mark.parametrize("mode", ["zero-cursor", "list-cursor", "no-version"])
+def test_bad_cursor_or_version_is_an_error_not_a_partial_count(rea, monkeypatch, capsys, mode):
+    monkeypatch.setenv("FAKE_MODE", mode)
+    assert mt.main(["--rea", rea, "--families", "direct"]) == 1
+    assert "malformed" in capsys.readouterr().err
+
+
+def test_a_boolean_id_is_not_taken_as_the_reply(rea, monkeypatch, capsys):
+    monkeypatch.setenv("FAKE_MODE", "bool-id")
+    assert mt.main(["--rea", rea, "--families", "direct", "--timeout", "1"]) == 1
+    assert "timed out" in capsys.readouterr().err
