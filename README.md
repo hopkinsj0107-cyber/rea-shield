@@ -137,4 +137,4 @@ A safe page fetcher, for URLs found in target text, is planned for a later relea
 
 ## License
 
-MIT. Copyright hopkinsj0107-cyber. See [LICENSE](LICENSE).
+MIT. Copyright Josh Hopkins. See [LICENSE](LICENSE).
